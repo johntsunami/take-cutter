@@ -47,6 +47,8 @@
         <div id="screenbox" class="screenbox">
           <video id="video" class="active" preload="auto"></video>
           <video id="video2" preload="auto"></video>
+          <div id="tall" class="tall" hidden><div class="tall-l"></div><div class="tall-r"></div></div>
+          <div id="caption" class="caption" hidden></div>
           <div id="face-dot" class="face-dot" hidden></div>
           <div id="aim-tip" class="aim-tip" hidden>Click your face</div>
         </div>
@@ -67,6 +69,32 @@
         <div class="setting voice">
           <label class="switch"><input id="voice" type="checkbox"> <span>Make my voice clear and even</span></label>
           <span class="hint" id="voice-note">Takes out rumble and hiss, evens out loud and soft words, and sets the loudness YouTube and TikTok expect. You'll hear it when you press Play.</span>
+        </div>
+
+        <div class="setting captions">
+          <label class="switch"><input id="cap-on" type="checkbox"> <span>Add captions</span></label>
+          <div id="cap-tools" class="cap-tools" hidden>
+            <span class="seg" id="cap-style">
+              <button data-style="pop">Bold pop</button><button data-style="clean">Clean</button><button data-style="minimal">Minimal</button>
+            </span>
+            <label class="field">Font <select id="cap-font"></select></label>
+            <span class="slider-row"><span class="end-label">Size</span><input id="cap-size" type="range" min="3" max="16" step="0.5"><b id="cap-size-val" class="zoom-val"></b></span>
+            <span class="btn-row colours">
+              <label class="field">Text <input id="cap-color" type="color"></label>
+              <label class="field">Highlight <input id="cap-highlight" type="color"></label>
+              <label class="field">Outline <input id="cap-outline" type="color"></label>
+            </span>
+            <span class="btn-row">
+              <label class="field">Where <select id="cap-pos"><option value="top">Top</option><option value="middle">Middle</option><option value="lower">Lower middle</option><option value="bottom">Bottom</option></select></label>
+              <label class="field">Words <select id="cap-words"><option value="1">1 at a time</option><option value="3">Up to 3</option><option value="0">Whole sentences</option></select></label>
+            </span>
+            <span class="hint">A subtitle file (.srt) is saved next to the video too, for YouTube. A word heard wrong? Press ✎ on its line in the list.</span>
+          </div>
+        </div>
+
+        <div class="setting upright" id="upright-box" hidden>
+          <label class="switch"><input id="upright" type="checkbox"> <span>Also make an upright copy (TikTok, Shorts, Reels)</span></label>
+          <span class="hint">A tall 9:16 version that follows your face, saved next to the finished video. The frame on the picture shows what it keeps.</span>
         </div>
 
         <div class="setting looks">

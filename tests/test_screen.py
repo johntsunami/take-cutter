@@ -4,6 +4,7 @@ Pictures of each step are saved in out/screens/ for the README and for a human t
 """
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -345,6 +346,43 @@ def test_walk_through_the_screen(page):
     page.wait_for_function("state.plan.pieces.every(p => p.look.name === 'none')")
     page.locator("#mix").click()
     page.wait_for_function("state.plan.pieces.some(p => p.look.name !== 'none')")
+    # ---- captions: shown on the preview, the same size and place as in the export ----
+    page.get_by_label("Add captions").check()
+    expect(page.locator("#cap-tools")).to_be_visible()
+    page.evaluate("seekTo(1.2)")
+    expect(page.locator("#caption")).to_be_visible()
+    first = page.evaluate("state.capData.events[0]")
+    assert len(first["words"]) <= 3
+    # the caption fonts really load in the window (not a stand-in font)
+    assert page.evaluate("document.fonts.check('40px \"TC Poppins ExtraBold\"') && document.fonts.check('40px \"TC Anton\"')")
+    assert page.evaluate("[...document.fonts].filter(f => f.family.startsWith('TC ') || f.family.startsWith('\"TC ')).every(f => f.status === 'loaded')")
+    shown = page.locator("#caption").inner_text()
+    assert shown == shown.upper()           # Bold pop: capitals
+    page.locator("#screenbox").screenshot(path=str(SHOTS / "10a-captions-pop-video.png"))
+    snap(page, "10a-captions-pop")
+    page.locator("#cap-style button", has_text="Clean").click()
+    page.wait_for_function("state.capData.options.style === 'clean'")
+    page.evaluate("seekTo(1.2)")
+    page.locator("#screenbox").screenshot(path=str(SHOTS / "10b-captions-clean-video.png"))
+    snap(page, "10b-captions-clean")
+    page.locator("#cap-font").select_option("Anton")
+    page.locator("#cap-color").evaluate("e => { e.value = '#ffe234'; e.dispatchEvent(new Event('input')); }")
+    page.locator("#cap-pos").select_option("top")
+    page.wait_for_function("state.capData.options.font === 'Anton' && state.capData.layout.align === 8")
+    page.evaluate("seekTo(1.2)")
+    assert "Anton" in page.locator("#caption").evaluate("e => e.style.fontFamily")
+    page.locator("#screenbox").screenshot(path=str(SHOTS / "10c-captions-custom-video.png"))
+    snap(page, "10c-captions-custom")
+    # correct a heard word on line 1: the caption uses it
+    row = page.locator(".row").first
+    row.locator(".edit-text").click()
+    page.locator(".text-input").fill("Welcome to this short video about growing tomatoes at home, friends")
+    page.keyboard.press("Enter")
+    page.wait_for_function("state.capData.events.some(e => e.text.includes('friends'))")
+    expect(page.locator(".row").first.locator(".text")).to_contain_text("friends")
+    page.locator("#cap-style button", has_text="Bold pop").click()
+    page.wait_for_function("state.capData.options.style === 'pop'")
+
     # ---- clear, even voice: heard in the preview, and in the export ----
     page.get_by_label("Make my voice clear and even").check()
     expect(page.locator("#voice-note")).to_contain_text("On:", timeout=60_000)
@@ -353,12 +391,47 @@ def test_walk_through_the_screen(page):
     assert abs(page.evaluate("sound.level.gain.value") - 2 * 10 ** (gain / 20)) < 1e-3
     snap(page, "9-clear-voice")
 
+    # ---- upright copy (the test video is sideways, so the choice is offered) ----
+    expect(page.locator("#upright-box")).to_be_visible()
+    page.get_by_label("Also make an upright copy (TikTok, Shorts, Reels)").check()
+    expect(page.locator("#tall")).to_be_visible()
+    page.locator("#screenbox").screenshot(path=str(SHOTS / "12-upright-frame.png"))
+
     page.get_by_role("button", name="Export finished video").click()
-    expect(page.get_by_text("Done!")).to_be_visible(timeout=120_000)
+    expect(page.get_by_text("Done!")).to_be_visible(timeout=240_000)
+    expect(page.locator("#ov-text")).to_contain_text("Upright copy")
     snap(page, "6-done")
+    tall = media.probe(page.video_path.with_name("My recording - cut (upright).mp4"))
+    assert tall["height"] > tall["width"] and abs(tall["width"] / tall["height"] - 9 / 16) < 0.01
     out = page.video_path.with_name("My recording - cut.mp4")
     assert out.exists()
     assert media.probe(out)["duration"] > 10
+    # the preview and the export side by side at a few moments (captions + camera moves)
+    from PIL import Image
+    page.evaluate("$('grow').style.visibility = 'hidden'; $('face-dot').style.visibility = 'hidden'")
+    pairs = []
+    for t in page.evaluate("state.capData.events.slice(0, 9).filter((e, i) => i % 4 === 1).map(e => (e.start + e.end) / 2)"):
+        page.evaluate(f"seekTo({t})")
+        page.wait_for_function(f"Math.abs(document.querySelector('#screenbox video.active').currentTime - locate({t}).src) < 0.05 && !document.querySelector('#screenbox video.active').seeking")
+        page.wait_for_timeout(150)
+        shot = SHOTS / f"cmp-preview-{t:.2f}.png"
+        page.locator("#screenbox").screenshot(path=str(shot))
+        frame = SHOTS / f"cmp-export-{t:.2f}.png"
+        subprocess.run([media.tool("ffmpeg"), "-v", "error", "-y", "-ss", f"{t:.3f}", "-i", str(out), "-frames:v", "1", str(frame)], check=True)
+        a = Image.open(shot).convert("RGB")
+        b = Image.open(frame).convert("RGB").resize(a.size)
+        pair = Image.new("RGB", (a.width * 2 + 8, a.height), "white")
+        pair.paste(a, (0, 0)); pair.paste(b, (a.width + 8, 0))
+        pairs.append(pair)
+    sheet = Image.new("RGB", (pairs[0].width, sum(p.height + 8 for p in pairs)), "white")
+    y = 0
+    for p_ in pairs:
+        sheet.paste(p_, (0, y)); y += p_.height + 8
+    sheet.save(SHOTS / "11-preview-vs-export.png")
+    page.evaluate("$('grow').style.visibility = ''; $('face-dot').style.visibility = ''")
+
+    srt = out.with_suffix(".srt").read_text(encoding="utf-8")
+    assert srt.startswith("1\n00:00:0") and "friends" in srt
     from test_voice import loudness
     i, peak = loudness(out)
     # the robot test voice has unnaturally sharp peaks, so loudnorm stops a little short (a real

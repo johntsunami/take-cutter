@@ -5,6 +5,7 @@ const api = () => window.pywebview.api;
 const state = {
   data: null, sel: {}, defaults: {}, gap: 0.5, open: new Set(), useAudio: false,
   looks: {}, mixSeed: 0, aiming: false, voice: false,
+  cap: { on: false, style: "pop" }, capData: null, capSetup: null, fixes: {}, upright: false,
   plan: { pieces: [], total: 0 }, picked: new Set(), anchor: null, undo: [],
   edits: { removed: [], splits: [] }, head: 0, pxPerSec: 40,
 };
@@ -181,7 +182,13 @@ function render() {
     main.appendChild(p);
 
     const body = el("div", "body");
-    body.appendChild(el("div", "text", take.text));
+    const fixKey = `${line.id}:${sel.take}`;
+    const textRow = el("div", "text", state.fixes[fixKey] || take.text);
+    const pencil = el("button", "edit-text", "✎");
+    pencil.title = "Correct the words (for the captions)";
+    pencil.onclick = () => editWords(textRow, fixKey, state.fixes[fixKey] || take.text, take.text);
+    textRow.appendChild(pencil);
+    body.appendChild(textRow);
     const meta = el("div", "meta");
     meta.textContent = `at ${clock(take.start)}` +
       (line.takes.length > 1 ? ` · take ${sel.take + 1} of ${line.takes.length}` : "") +
@@ -320,6 +327,8 @@ function drawHead(scroll = false) {
   const total = state.plan.total;
   state.head = Math.min(Math.max(0, state.head || 0), total);
   $("tl-time").textContent = `${clock(state.head)} / ${clock(total)}`;
+  drawCaption(state.head);
+  drawTall();
   const at = locate(state.head);
   const clips = $("lane").querySelectorAll(".clip");
   const c = at && clips[at.i];
@@ -538,7 +547,7 @@ function toast(text) {
 }
 // Every change on the timeline (delete, trim, split, delete for good) is one Undo step.
 function remember(clips) {
-  state.undo.push({ clips, snap: JSON.parse(JSON.stringify({ sel: state.sel, edits: state.edits, looks: state.looks })) });
+  state.undo.push({ clips, snap: JSON.parse(JSON.stringify({ sel: state.sel, edits: state.edits, looks: state.looks, fixes: state.fixes })) });
 }
 function deleteClips() {
   const picked = pickedList();
@@ -573,6 +582,7 @@ function undoDelete() {
   state.sel = last.snap.sel;
   state.edits = last.snap.edits;
   state.looks = last.snap.looks || {};
+  state.fixes = last.snap.fixes || {};
   state.picked = new Set(last.clips);
   state.anchor = last.clips[0] ?? null;
   $("toast").hidden = true;
@@ -667,6 +677,163 @@ $("voice").onchange = async () => {
   state.voiceGain = r.gain;
   $("voice-note").textContent = `On: ${r.gain >= 0 ? "about " + Math.round(r.gain) + " dB louder" : "about " + Math.round(-r.gain) + " dB quieter"}, evened out, rumble and hiss taken out. Press Play to hear it.`;
 };
+
+// ---------- upright copy ----------
+// The same sums as export.upright_size() and face_on_screen(): the 9:16 window, centred on the face.
+function drawTall() {
+  const box = $("tall");
+  if (!state.upright || !state.data) { box.hidden = true; return; }
+  const at = locate(state.head);
+  const p = at && state.plan.pieces[at.i];
+  const W = state.data.width, H = state.data.height;
+  const cw = Math.floor(Math.floor((H - (H % 2)) * 9 / 16) / 2) * 2;
+  let fx = p && p.face ? p.face.x : 0.5;
+  const look = p && p.look;
+  if (look && !(look.z0 === 1 && look.z1 === 1)) fx = (fx - look.ax * (1 - 1 / look.z1)) * look.z1;
+  const x = Math.min(Math.max(fx * W - cw / 2, 0), W - cw);
+  box.querySelector(".tall-l").style.width = `${(x / W) * 100}%`;
+  box.querySelector(".tall-r").style.width = `${((W - cw - x) / W) * 100}%`;
+  box.hidden = false;
+}
+$("upright").onchange = () => { state.upright = $("upright").checked; drawTall(); };
+
+// ---------- captions ----------
+// captions.py works out the timing and the layout (in pixels of the finished video); this draws
+// them over the preview with the same fonts and sizes, so the preview matches the export.
+async function captionSetup() {
+  if (state.capSetup) return state.capSetup;
+  const setup = await api().caption_setup();
+  const css = Object.entries(setup.fonts).map(([name, url]) =>
+    `@font-face { font-family: "TC ${name}"; src: url("${url}"); font-display: block; }`).join("\n");
+  const tag = el("style"); tag.textContent = css; document.head.appendChild(tag);
+  await Promise.all(Object.keys(setup.fonts).map((n) => document.fonts.load(`40px "TC ${n}"`).catch(() => null)));
+  const pick = $("cap-font");
+  pick.innerHTML = "";
+  for (const name of Object.keys(setup.fonts)) {
+    const o = el("option", "", name); o.value = name; o.style.fontFamily = `"TC ${name}"`; pick.appendChild(o);
+  }
+  state.capSetup = setup;
+  return setup;
+}
+function capOptions() {
+  const base = state.capSetup.styles[state.cap.style];
+  return { ...base, ...state.cap };
+}
+function showCapTools() {
+  const o = capOptions();
+  document.querySelectorAll("#cap-style button").forEach((b) => b.classList.toggle("on", b.dataset.style === state.cap.style));
+  $("cap-font").value = o.font;
+  $("cap-size").value = o.size;
+  $("cap-size-val").textContent = `${o.size}`;
+  $("cap-color").value = o.color.toLowerCase();
+  $("cap-highlight").value = o.highlight.toLowerCase();
+  $("cap-outline").value = o.outline.toLowerCase();
+  $("cap-pos").value = o.position;
+  $("cap-words").value = String(o.words);
+}
+async function refreshCaptions() {
+  state.capData = await api().captions(state.sel, state.gap, { edits: state.edits, captions: state.cap, fixes: state.fixes });
+  drawCaption(state.head);
+}
+function capText(t, o) {
+  if (!o.upper) return t;
+  return t.toUpperCase().replace(/[,.;:]+(?=\s|$)/g, "");
+}
+function drawCaption(T) {
+  const box = $("caption");
+  const d = state.capData;
+  if (!state.cap.on || !d || !state.capSetup) { box.hidden = true; return; }
+  const ev = d.events.find((e) => e.start <= T + 1e-3 && T < e.end);
+  if (!ev) { box.hidden = true; return; }
+  const o = d.options, lay = d.layout, m = state.capSetup.metrics[o.font];
+  const scale = $("screenbox").clientHeight / d.height;
+  const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+  const light = o.highlight.toLowerCase() !== o.color.toLowerCase();
+  let now = -1;
+  ev.words.forEach((w, k) => { if (w.start <= T + 1e-3) now = k; });
+  if (now < 0) now = 0;
+  box.innerHTML = "";
+  const inner = el("span", o.box ? "bx" : "");
+  ev.words.forEach((w, k) => {
+    const sp = el("span", "w", capText(w.text, o));
+    if (light && k === now) sp.style.color = o.highlight;
+    inner.appendChild(sp);
+    if (k < ev.words.length - 1) inner.appendChild(document.createTextNode(" "));
+  });
+  box.appendChild(inner);
+  Object.assign(box.style, {
+    fontFamily: `"TC ${o.font}"`, fontSize: `${lay.size * m.em * scale}px`, lineHeight: `${lay.size * scale}px`,
+    color: o.color, left: `${lay.margin_h * scale}px`, right: `${lay.margin_h * scale}px`,
+    top: "", bottom: "", transform: "",
+  });
+  if (lay.align === 8) box.style.top = `${lay.margin_v * scale}px`;
+  else if (lay.align === 5) { box.style.top = "50%"; box.style.transform = "translateY(-50%)"; }
+  else box.style.bottom = `${lay.margin_v * scale}px`;
+  const ow = lay.outline * scale;
+  if (o.box) {
+    Object.assign(inner.style, { background: hexA(o.outline, 0.62), padding: `${ow}px ${ow}px`, borderRadius: "2px" });
+    box.querySelectorAll(".w").forEach((w) => { w.style.webkitTextStroke = ""; });
+  } else {
+    box.querySelectorAll(".w").forEach((w) => { w.style.webkitTextStroke = `${2 * ow}px ${o.outline}`; });
+  }
+  box.style.textShadow = lay.shadow ? `${lay.shadow * scale}px ${lay.shadow * scale}px 0 rgba(0,0,0,0.5)` : "";
+  box.hidden = false;
+}
+function setCap(change) {
+  Object.assign(state.cap, change);
+  showCapTools();
+  clearTimeout(capTimer);
+  capTimer = setTimeout(refreshCaptions, 80);
+}
+let capTimer = null;
+$("cap-on").onchange = async () => {
+  await captionSetup();
+  state.cap.on = $("cap-on").checked;
+  $("cap-tools").hidden = !state.cap.on;
+  showCapTools();
+  if (state.cap.on) await refreshCaptions(); else drawCaption(state.head);
+};
+document.querySelectorAll("#cap-style button").forEach((b) => {
+  // a style starts from its own look (your on/off and the style name are kept)
+  b.onclick = () => { state.cap = { on: state.cap.on, style: b.dataset.style }; setCap({}); };
+});
+$("cap-font").onchange = () => setCap({ font: $("cap-font").value });
+$("cap-size").oninput = () => setCap({ size: +$("cap-size").value });
+for (const k of ["color", "highlight", "outline"]) {
+  $(`cap-${k}`).oninput = () => {
+    const v = $(`cap-${k}`).value.toUpperCase(), o = capOptions();
+    // the highlight follows the text colour, unless you've picked a different one
+    if (k === "color" && o.highlight.toUpperCase() === o.color.toUpperCase()) setCap({ color: v, highlight: v });
+    else setCap({ [k]: v });
+  };
+}
+$("cap-pos").onchange = () => setCap({ position: $("cap-pos").value });
+$("cap-words").onchange = () => setCap({ words: +$("cap-words").value });
+// correct the words of a line (for the captions and the .srt)
+function editWords(textRow, key, current, heard) {
+  const input = el("input", "text-input");
+  input.value = current;
+  textRow.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    const text = input.value.trim();
+    if (save && text && text !== current) {
+      remember([]);
+      if (text === heard) delete state.fixes[key]; else state.fixes[key] = text;
+      changed();
+    } else render();
+  };
+  input.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") finish(true);
+    if (e.key === "Escape") finish(false);
+  };
+  input.onblur = () => finish(true);
+}
 
 // ---------- camera moves ----------
 // Looks are kept per clip (by the clip's key, which stays the same when other clips change).
@@ -799,11 +966,13 @@ function fitVideo() {
   const box = $("screenbox"), side = document.querySelector(".side"), v = $("video");
   if (!side || !side.clientWidth) return;
   const ar = v.videoWidth ? v.videoWidth / v.videoHeight : 16 / 9;
-  const maxH = Math.max(200, Math.min(innerHeight * 0.66, $("review").clientHeight - 40));
+  // the video stays at the top while the settings scroll under it, so leave room for them
+  const maxH = Math.max(200, Math.min(innerHeight * 0.55, $("review").clientHeight - 200));
   const w = Math.min(side.clientWidth - 2, maxH * ar);
   box.style.aspectRatio = "auto";
   box.style.width = `${w}px`;
   box.style.height = `${w / ar}px`;
+  if (state.data) drawCaption(state.head);
 }
 function setSideWidth(px, save = true) {
   px = Math.round(Math.min(Math.max(360, innerWidth - 560), Math.max(320, px)));
@@ -851,6 +1020,7 @@ async function updateSummary() {
     (check ? ` ${check} row${check === 1 ? "" : "s"} to check.` : "")));
   $("export").disabled = plan.pieces.length === 0;
   $("hear-gap").disabled = plan.pieces.length < 2;
+  if (state.cap.on) await refreshCaptions();
   renderTimeline();
   render();
 }
@@ -878,6 +1048,8 @@ window.TC = {
     state.data = data;
     state.sel = {}; state.defaults = {}; state.open = new Set(); state.picked = new Set(); state.anchor = null; state.undo = [];
     state.edits = { removed: [], splits: [] }; state.head = 0; state.looks = {}; state.mixSeed = 0;
+    state.fixes = {}; state.capData = null; state.upright = false; $("upright").checked = false;
+    $("upright-box").hidden = !(data.width > data.height);
     if (state.voice) { $("voice").checked = false; state.voice = false; if (sound.ctx) setVoicePreview(false); }
     $("shuffle").hidden = true;
     for (const l of data.lines) {
@@ -932,8 +1104,8 @@ window.TC = {
   exportProgress(frac) {
     dialog("Making your finished video…", `${Math.round(frac * 100)}%`, [], frac);
   },
-  exported(path) {
-    dialog("Done!", `Saved as:\n${path}`, [
+  exported(path, extra) {
+    dialog("Done!", `Saved as:\n${path}` + (extra ? `\n\nUpright copy:\n${extra}` : ""), [
       ["Show in folder", () => api().show_in_folder(path)],
       ["Play it", () => api().open_file(path)],
       ["Close", closeDialog, true],
@@ -1028,7 +1200,8 @@ window.addEventListener("resize", () => { fitVideo(); if (state.data) renderTime
 $("export").onclick = () => {
   stopPlaying();
   dialog("Making your finished video…", "0%", [], 0);
-  api().export(state.sel, state.gap, { edits: state.edits, looks: state.looks, voice: state.voice });
+  api().export(state.sel, state.gap, { edits: state.edits, looks: state.looks, voice: state.voice,
+    captions: state.cap, fixes: state.fixes, upright: state.upright });
 };
 
 // highlight the drop area while a file is dragged over the window (Python handles the actual drop)

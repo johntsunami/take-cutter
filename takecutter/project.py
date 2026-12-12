@@ -6,7 +6,7 @@ from typing import Callable
 
 import threading
 
-from . import cuts, export, face, looks, media, takes, transcribe, voice
+from . import captions, cuts, export, face, looks, media, takes, transcribe, voice
 
 Progress = Callable[[str, float], None]
 
@@ -56,6 +56,8 @@ class Project:
             "file": str(self.path),
             "name": self.path.name,
             "duration": self.info["duration"],
+            "width": self.info["width"],
+            "height": self.info["height"],
             "lines": [{
                 "id": line.id,
                 "chosen": line.chosen,
@@ -113,8 +115,61 @@ class Project:
             keys = [p["key"] for p in self.pieces(selection, gap, options.get("edits"))]
             clip_looks = {k: {"look": "slight"} for k in keys[1::2]}
         pieces = self.pieces(selection, gap, options.get("edits"), clip_looks)
-        return export.export(self.path, pieces, self.info, progress, target,
-                             clear_voice=bool(options.get("voice")))
+        cap = None
+        if (options.get("captions") or {}).get("on"):
+            opt = captions.options(options["captions"])
+            words = self.caption_words(selection, pieces, options.get("fixes"))
+            cap = {"options": opt, "events": captions.chunk(words, int(opt["words"])), "srt": captions.srt(words)}
+        upright = bool(options.get("upright")) and self.info["width"] > self.info["height"]
+        part = (lambda f: progress(f / 2)) if (upright and progress) else progress
+        out = export.export(self.path, pieces, self.info, part, target,
+                            clear_voice=bool(options.get("voice")), captions=cap)
+        if upright:  # a 9:16 copy for TikTok, Shorts and Reels, next to the finished video
+            extra = out.with_name(f"{out.stem} (upright){out.suffix}")
+            export.export(self.path, pieces, self.info, (lambda f: progress(0.5 + f / 2)) if progress else None,
+                          extra, clear_voice=bool(options.get("voice")), captions=cap, upright=True)
+        return out
+
+    def caption_words(self, selection: dict, pieces: list[dict], fixes: dict | None = None) -> list[dict]:
+        """Every word that's in the finished video, with its time in the finished video.
+        fixes: {"line id:take": your corrected wording}."""
+        fixes = fixes or {}
+        source_words = []
+        for line in self.lines:
+            sel = selection.get(line.id) or selection.get(str(line.id)) or {"kept": True, "take": line.chosen}
+            if not sel["kept"]:
+                continue
+            ws = line.takes[int(sel["take"])].words
+            fix = fixes.get(f"{line.id}:{int(sel['take'])}")
+            if fix:
+                ws = captions.fix_words(ws, fix)
+            source_words += ws
+        out, offset = [], 0.0
+        starts = []
+        for p in pieces:
+            starts.append(offset)
+            offset += p["end"] - p["start"]
+        for w in sorted(source_words, key=lambda w: w["start"]):
+            mid = (w["start"] + w["end"]) / 2
+            for k, p in enumerate(pieces):
+                if p["start"] <= mid < p["end"]:
+                    a = starts[k] + max(w["start"], p["start"]) - p["start"]
+                    b = starts[k] + min(w["end"], p["end"]) - p["start"]
+                    text = captions.clean_word(w["word"])
+                    if text:
+                        out.append({"text": text, "start": round(a, 3), "end": round(max(b, a + 0.05), 3), "piece": k})
+                    break
+        return sorted(out, key=lambda w: w["start"])
+
+    def captions(self, selection: dict, gap: float, options: dict | None = None) -> dict:
+        """The captions for the preview: timed captions and the layout, as the export will draw them."""
+        options = options or {}
+        opt = captions.options(options.get("captions"))
+        pieces = self.pieces(selection, gap, options.get("edits"))
+        words = self.caption_words(selection, pieces, options.get("fixes"))
+        w, h = self.info["width"] // 2 * 2, self.info["height"] // 2 * 2
+        return {"events": captions.chunk(words, int(opt["words"])), "options": opt,
+                "layout": captions.layout(opt, w, h), "width": w, "height": h}
 
     def voice_gain(self, selection: dict, gap: float, options: dict | None = None) -> float:
         """For the preview of 'clear, even voice': how many dB louder to play it."""

@@ -44,8 +44,10 @@ To remove it later: **Settings → Apps → Installed apps → Take Cutter → U
 6. **Fine-tune on the timeline at the bottom.** Drag a clip's left or right edge to trim dead space. The red line shows where you are: click the strip above the clips (or drag the red line) to move it, press **▶ Play** / **⏸ Pause** to watch from there, and press **✂ Split here** (or **S**) to cut a clip in two, so you can delete one part. Ctrl+click or drag a box to choose several clips. Everything can be undone (Ctrl+Z).
 7. **Camera moves (optional).** Press **✨ Mix for me** and every clip gets a zoom or a slow push-in aimed at your face, with variety, like a pro edit (**🔀 Shuffle** for a different mix). Or choose clips on the timeline and pick a look, or set your own zoom with the slider. **🎯 Aim at my face** lets you click where the zooms should aim if the app guessed wrong. **Reset all** puts everything back as filmed.
 8. **Make my voice clear and even (optional).** Takes out rumble and hiss, evens out loud and soft words, and sets the loudness YouTube and TikTok expect (−14 LUFS). You hear it in the preview straight away.
-9. **Want the video bigger?** Press **⤢ Bigger** on the picture, or drag the thin line between the video and your lines.
-10. **Click Export finished video** (top right). When it's done, click **Show in folder**.
+9. **Captions (optional).** Tick **Add captions** and choose **Bold pop** (big words that light up as you say them), **Clean** or **Minimal**, then change the font, size, colours, where they sit and how many words show at a time. A word heard wrong? Press **✎** on its line and type the right words. A subtitle file (`.srt`) for YouTube is saved next to the video.
+10. **Upright copy (optional, sideways videos only).** Tick **Also make an upright copy** to get a tall 9:16 version for TikTok, Shorts and Reels that follows your face. The frame on the picture shows what it keeps.
+11. **Want the video bigger?** Press **⤢ Bigger** on the picture, or drag the thin line between the video and your lines.
+12. **Click Export finished video** (top right). When it's done, click **Show in folder**.
 
 ![Right-click a clip to play or delete it](docs/5b-right-click.png)
 
@@ -86,7 +88,7 @@ FFmpeg must be on PATH, or its `ffmpeg.exe` and `ffprobe.exe` must be in a folde
 
 **Tests:** `.venv\Scripts\python -m pytest`. They make their own test recordings with Windows' built-in voice, so no sample files are needed. The screen tests use Microsoft Edge.
 
-**Building the installer:** install PyInstaller (`pip install pyinstaller`) and [Inno Setup 6](https://jrsoftware.org/isinfo.php), then run `packaging\build-installer.bat 0.1.0`.
+**Building the installer:** install PyInstaller (`pip install pyinstaller`) and [Inno Setup 6](https://jrsoftware.org/isinfo.php), then run `packaging\build-installer.bat 0.2.0`.
 
 ### What's inside
 
@@ -96,3 +98,5 @@ FFmpeg must be on PATH, or its `ffmpeg.exe` and `ffprobe.exe` must be in a folde
 | [FFmpeg](https://ffmpeg.org) | Reads and writes the video. The installer includes a GPL build from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/); its licence is in the `ffmpeg` folder of the installed app, and its source code is at [ffmpeg.org](https://ffmpeg.org/download.html) |
 | [pywebview](https://pywebview.flowrl.com) | The app window |
 | [pystray](https://github.com/moses-palmer/pystray) | The scissors icon by the clock |
+| [UltraFace](https://github.com/onnx/models) face finder (MIT licence) | Finds your face so zooms and the upright copy aim at it |
+| Caption fonts: Poppins, Anton, Bebas Neue, Archivo Black, Lilita One, DM Serif Display | Free fonts under the SIL Open Font License; the licences are in `takecutter/ui/fonts` |

@@ -52,7 +52,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .divider::after { content: ""; position: absolute; top: 45%; left: 5px; width: 4px; height: 48px; border-radius: 2px;
                   background: var(--line); }
 .divider:hover::after, .divider.dragging::after { background: var(--accent); }
-.player { position: relative; }
+.player { position: sticky; top: 0; z-index: 5; background: var(--bg, #f4f2ec); padding-bottom: 6px; }
 .grow { position: absolute; top: 8px; right: 8px; z-index: 2; padding: 4px 10px; font-size: 13px;
         background: rgba(255,255,255,.88); border-radius: 8px; }
 .side { grid-row: 1; grid-column: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
@@ -190,3 +190,26 @@ button.playing { background: var(--accent); color: var(--accent-ink); border-col
 /* clear voice switch */
 .switch { display: flex; gap: 10px; align-items: center; font-weight: 600; cursor: pointer; }
 .switch input { width: 20px; height: 20px; accent-color: var(--accent); }
+
+/* captions */
+.cap-tools { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; align-self: flex-start; }
+.seg button { border: 0; border-radius: 0; background: #fff; padding: 6px 12px; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent); color: #fff; }
+.field { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--soft); }
+.field select { font: inherit; color: var(--ink, #222); padding: 4px 6px; border-radius: 7px; border: 1px solid var(--line); background: #fff; }
+.field input[type=color] { width: 34px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.caption { position: absolute; z-index: 2; text-align: center; pointer-events: none; white-space: normal;
+  overflow-wrap: break-word; }
+.caption span.w { paint-order: stroke fill; }
+.caption .bx { box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.edit-text { margin-left: 6px; padding: 0 6px; font-size: 13px; color: var(--soft); background: none; border: 0; cursor: pointer; }
+.edit-text:hover { color: var(--accent); }
+.text-input { width: 100%; font: inherit; font-size: 16px; padding: 4px 6px; border: 2px solid var(--accent); border-radius: 7px; }
+
+/* upright copy: shade what the 9:16 copy leaves out */
+.tall { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.tall-l, .tall-r { position: absolute; top: 0; bottom: 0; background: rgba(0,0,0,.55); }
+.tall-l { left: 0; border-right: 2px solid #fff; }
+.tall-r { right: 0; border-left: 2px solid #fff; }

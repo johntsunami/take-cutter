@@ -16,7 +16,7 @@ import webview
 from webview.dom import DOMEventHandler
 
 from . import export as exporter
-from . import looks
+from . import captions, looks
 from .media import app_root, make_preview, probe, write_preview_wav
 from .project import Project
 
@@ -63,7 +63,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(state.preview, "video/mp4")
         if name == "audio.wav" and state.preview_wav:
             return self._send_file(state.preview_wav, "audio/wav")
-        files = {p.name: p for p in UI.iterdir()}
+        if name.startswith("fonts/"):  # the caption fonts (only .ttf files from that one folder)
+            fonts = {p.name: p for p in (UI / "fonts").glob("*.ttf")}
+            if name[6:] in fonts:
+                return self._send_file(fonts[name[6:]], "font/ttf")
+            return self.send_error(404)
+        files = {p.name: p for p in UI.iterdir() if p.is_file()}
         if name in files:
             kind = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}.get(files[name].suffix)
             return self._send_file(files[name], (kind or "application/octet-stream") + "; charset=utf-8")
@@ -189,6 +194,13 @@ class Api:
         except Exception as err:  # noqa: BLE001
             return {"error": friendly(err)}
 
+    def captions(self, selection: dict, gap: float, options: dict | None = None):
+        return state.project.captions(selection, float(gap), options)
+
+    def caption_setup(self):
+        return {"fonts": {k: f"fonts/{v[0]}" for k, v in captions.FONTS.items()}, "metrics": captions.font_metrics(),
+                "styles": captions.STYLES}
+
     def looks(self):
         return looks.labels()
 
@@ -208,7 +220,8 @@ class Api:
                 out = state.project.export(selection, float(gap), options or {},
                                            lambda frac: js("exportProgress", frac))
                 state.last_export = out
-                js("exported", str(out))
+                extra = out.with_name(f"{out.stem} (upright){out.suffix}")
+                js("exported", str(out), str(extra) if (options or {}).get("upright") and extra.exists() else "")
             except Exception as e:  # noqa: BLE001
                 js("error", friendly(e))
             finally:
