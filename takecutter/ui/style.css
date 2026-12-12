@@ -53,6 +53,9 @@ main { flex: 1; min-height: 0; display: flex; }
 .setting > span:first-child, .setting > span { display: block; font-weight: 600; margin-bottom: 6px; }
 .slider-row { display: flex !important; align-items: center; gap: 10px; font-weight: 400 !important; }
 .slider-row input { flex: 1; accent-color: var(--accent); }
+.end-label { color: var(--soft); font-size: 12px; font-weight: 400; }
+.setting > .gap-read { display: block; margin-top: 4px; font-weight: 400; }
+.setting > .hint { display: block; font-weight: 400; }
 .radio { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 .radio input { accent-color: var(--accent); }
 .summary { margin: 4px 0 14px; padding: 10px 12px; background: var(--bg); border-radius: 8px; }

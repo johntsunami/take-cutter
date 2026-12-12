@@ -2,7 +2,7 @@
 const $ = (id) => document.getElementById(id);
 const api = () => window.pywebview.api;
 
-const state = { data: null, sel: {}, defaults: {}, padding: 0.3, zoom: false, open: new Set(), useAudio: false };
+const state = { data: null, sel: {}, defaults: {}, gap: 0.5, zoom: false, open: new Set(), useAudio: false };
 
 // ---------- little helpers ----------
 function clock(s) {
@@ -55,7 +55,7 @@ function stopPlaying() {
 async function playRange(line, take, btn) {
   if (playingBtn === btn) return stopPlaying();
   stopPlaying();
-  const r = await api().take_range(line, take, state.padding);
+  const r = await api().take_range(line, take, state.gap);
   const m = player();
   m.currentTime = r.start;
   stopAt = r.end;
@@ -157,7 +157,7 @@ function changed() {
   planTimer = setTimeout(updateSummary, 120);
 }
 async function updateSummary() {
-  const plan = await api().plan(state.sel, state.padding);
+  const plan = await api().plan(state.sel, state.gap);
   const lines = state.data.lines;
   const kept = lines.filter((l) => state.sel[l.id].kept).length;
   const check = lines.filter((l) => l.unsure.length && isDefault(l.id)).length;
@@ -228,9 +228,17 @@ window.TC = {
 // ---------- buttons and settings ----------
 $("choose").onclick = async () => TC.fileChosen(await api().pick_file());
 $("again").onclick = () => { stopPlaying(); show("start"); $("filename").textContent = ""; };
-$("pad").oninput = () => {
-  state.padding = parseFloat($("pad").value);
-  $("pad-val").textContent = `${state.padding.toFixed(2).replace(/0$/, "")} s`;
+const NOW_MS = 600; // what the pause was before this setting existed
+function showGap() {
+  const ms = parseInt($("gap").value, 10);
+  state.gap = ms / 1000;
+  $("gap-val").textContent = `${ms} ms`;
+  const pct = Math.round((ms / NOW_MS) * 100);
+  $("gap-note").textContent = ms === 500 ? "(the usual setting)" : `(${pct}% of the pause in the first version)`;
+}
+showGap();
+$("gap").oninput = () => {
+  showGap();
   clearTimeout(planTimer);
   planTimer = setTimeout(updateSummary, 120);
 };
@@ -240,7 +248,7 @@ for (const r of document.querySelectorAll('input[name="jump"]')) {
 $("export").onclick = () => {
   stopPlaying();
   dialog("Making your finished video…", "0%", [], 0);
-  api().export(state.sel, state.padding, state.zoom);
+  api().export(state.sel, state.gap, state.zoom);
 };
 
 // highlight the drop area while a file is dragged over the window (Python handles the actual drop)

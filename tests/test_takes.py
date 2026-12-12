@@ -1,5 +1,5 @@
 """Fast checks of the retake logic, using made-up word timings (no listening needed)."""
-from takecutter.takes import analyse, similarity, tokens
+from takecutter.takes import analyse, kept_spans, similarity, split_utterances, tokens
 
 
 def say(text: str, start: float, word_len: float = 0.3, prob: float = 0.95) -> list[dict]:
@@ -78,3 +78,25 @@ def test_similarity_basics():
 def test_nearly_same_but_different_words_is_flagged():
     lines = analyse(say("Click the red button.", 1) + say("Click the blue button.", 4))
     assert lines[0].unsure
+
+
+def test_pause_inside_a_sentence_is_kept_whole():
+    # "When you water them," (0.9 s pause) "always water the soil." then a long pause, a new sentence
+    utts = split_utterances(say("When you water them,", 1) + say("always water the soil.", 3.05)
+                            + say("Next, the pruning.", 8))
+    assert len(utts) == 3
+    spans = kept_spans([(u, i) for i, u in enumerate(utts)], utts)
+    assert [ids for _, _, ids in spans] == [[0, 1], [2]]
+
+
+def test_full_stop_or_long_pause_ends_the_sentence():
+    utts = split_utterances(say("Plant in spring.", 1) + say("Water often.", 2.9)
+                            + say("And then", 6) + say("wait for summer.", 8.5))
+    spans = kept_spans([(u, i) for i, u in enumerate(utts)], utts)
+    assert [ids for _, _, ids in spans] == [[0], [1], [2], [3]]
+
+
+def test_dropped_take_in_between_is_not_joined():
+    utts = split_utterances(say("Water them deeply", 1) + say("Water them deeply twice a week.", 2.8))
+    spans = kept_spans([(utts[1], 0)], utts)
+    assert len(spans) == 1 and spans[0][0] == utts[1].start

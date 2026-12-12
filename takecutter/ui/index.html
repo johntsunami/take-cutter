@@ -49,8 +49,10 @@
 
       <div class="card">
         <label class="setting">
-          <span>Breathing room before and after each line</span>
-          <span class="slider-row"><input id="pad" type="range" min="0.1" max="1" step="0.05" value="0.3"><b id="pad-val">0.3 s</b></span>
+          <span>Pause between sentences</span>
+          <span class="slider-row"><span class="end-label">Shorter</span><input id="gap" type="range" min="60" max="1200" step="10" value="500"><span class="end-label">Longer</span></span>
+          <span class="gap-read"><b id="gap-val">500 ms</b> <span id="gap-note" class="hint"></span></span>
+          <span class="hint">1000 ms is one second. Pauses in the middle of a sentence are never shortened, and no pause is made longer than it really was.</span>
         </label>
 
         <div class="setting">

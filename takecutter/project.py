@@ -52,27 +52,26 @@ class Project:
     def default_selection(self) -> dict[int, dict]:
         return {line.id: {"kept": True, "take": line.chosen} for line in self.lines}
 
-    def _spans(self, selection: dict) -> list[tuple[float, float, int]]:
-        spans = []
+    def _spans(self, selection: dict) -> list[tuple[float, float, list[int]]]:
+        kept = []
         for line in self.lines:
             sel = selection.get(line.id) or selection.get(str(line.id)) or {"kept": True, "take": line.chosen}
             if sel["kept"]:
-                t = line.takes[int(sel["take"])]
-                spans.append((t.start, t.end, line.id))
-        return spans
+                kept.append((line.takes[int(sel["take"])], line.id))
+        return takes.kept_spans(kept, [t for line in self.lines for t in line.takes])
 
     def _all_speech(self) -> list[tuple[float, float]]:
         return [(t.start, t.end) for line in self.lines for t in line.takes]
 
-    def pieces(self, selection: dict, padding: float) -> list[dict]:
-        return cuts.plan_pieces(self._spans(selection), self._all_speech(), self.db, padding,
+    def pieces(self, selection: dict, gap: float) -> list[dict]:
+        return cuts.plan_pieces(self._spans(selection), self._all_speech(), self.db, gap,
                                 self.info["duration"], self.info["fps"])
 
-    def take_range(self, line_id: int, take: int, padding: float) -> dict:
+    def take_range(self, line_id: int, take: int, gap: float) -> dict:
         t = self.lines[line_id].takes[take]
-        return cuts.plan_pieces([(t.start, t.end, line_id)], self._all_speech(), self.db, padding,
+        return cuts.plan_pieces([(t.start, t.end, [line_id])], self._all_speech(), self.db, gap,
                                 self.info["duration"], self.info["fps"])[0]
 
-    def export(self, selection: dict, padding: float, zoom: bool,
+    def export(self, selection: dict, gap: float, zoom: bool,
                progress: Callable[[float], None] | None = None, target: Path | None = None) -> Path:
-        return export.export(self.path, self.pieces(selection, padding), self.info, zoom, progress, target)
+        return export.export(self.path, self.pieces(selection, gap), self.info, zoom, progress, target)

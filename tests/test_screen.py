@@ -80,10 +80,12 @@ def test_walk_through_the_screen(page):
     rows.nth(3).get_by_role("button", name="Bring back").click()
     expect(page.locator("#summary")).to_contain_text("4 of 4 lines kept")
 
-    # more breathing room makes the finished video longer
+    # a longer pause makes the finished video longer
     before = page.locator("#summary").inner_text()
-    page.locator("#pad").evaluate("e => { e.value = 0.8; e.dispatchEvent(new Event('input')); }")
-    expect(page.locator("#pad-val")).to_have_text("0.8 s")
+    expect(page.locator("#gap-val")).to_have_text("500 ms")
+    page.locator("#gap").evaluate("e => { e.value = 1200; e.dispatchEvent(new Event('input')); }")
+    expect(page.locator("#gap-val")).to_have_text("1200 ms")
+    expect(page.locator("#gap-note")).to_have_text("(200% of the pause in the first version)")
     expect(page.locator("#summary")).not_to_have_text(before)
 
     # export with the slight zoom

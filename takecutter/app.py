@@ -148,21 +148,21 @@ class Api:
 
         threading.Thread(target=work, daemon=True).start()
 
-    def plan(self, selection: dict, padding: float):
-        pieces = state.project.pieces(selection, float(padding))
+    def plan(self, selection: dict, gap: float):
+        pieces = state.project.pieces(selection, float(gap))
         return {"pieces": pieces, "total": sum(p["end"] - p["start"] for p in pieces)}
 
-    def take_range(self, line: int, take: int, padding: float):
-        return state.project.take_range(int(line), int(take), float(padding))
+    def take_range(self, line: int, take: int, gap: float):
+        return state.project.take_range(int(line), int(take), float(gap))
 
-    def export(self, selection: dict, padding: float, zoom: bool):
+    def export(self, selection: dict, gap: float, zoom: bool):
         if state.busy or not state.project:
             return
         state.busy = True
 
         def work():
             try:
-                out = state.project.export(selection, float(padding), bool(zoom),
+                out = state.project.export(selection, float(gap), bool(zoom),
                                            lambda frac: js("exportProgress", frac))
                 js("exported", str(out))
             except Exception as e:  # noqa: BLE001

@@ -19,7 +19,8 @@ from takecutter import media, transcribe  # noqa: E402
 from takecutter.project import Project  # noqa: E402
 from takecutter.takes import similarity, tokens  # noqa: E402
 
-PAD = 0.3
+GAP = 0.5  # the default pause between sentences
+PAD = GAP / 2
 
 
 @pytest.fixture(scope="module")
@@ -47,7 +48,7 @@ def test_finds_four_lines_and_keeps_the_right_takes(recording):
 
 def test_cuts_land_in_the_right_places(recording):
     _, truth, project = recording
-    pieces = project.pieces(project.default_selection(), PAD)
+    pieces = project.pieces(project.default_selection(), GAP)
     for line in truth["lines"]:
         covered = sum(overlap(p["start"], p["end"], line["start"], line["end"]) for p in pieces)
         if line["keep"]:
@@ -66,12 +67,18 @@ def test_cuts_land_in_the_right_places(recording):
     assert speech < total < speech + 4 * (2 * PAD + 0.15), (speech, total)
 
 
-def test_breathing_room_slider_changes_length(recording):
-    _, _, project = recording
-    sel = project.default_selection()
-    short = sum(p["end"] - p["start"] for p in project.pieces(sel, 0.1))
-    long_ = sum(p["end"] - p["start"] for p in project.pieces(sel, 0.6))
-    assert long_ - short > 4 * 2 * 0.4  # four pieces, both ends, ~0.5 s more each
+@pytest.mark.parametrize("gap_ms", [60, 300, 500, 800, 1200])
+def test_pause_between_sentences_matches_the_setting(recording, gap_ms):
+    """The silence you hear between one kept line and the next is what the slider says."""
+    _, truth, project = recording
+    gap = gap_ms / 1000
+    pieces = project.pieces(project.default_selection(), gap)
+    kept = [l for l in truth["lines"] if l["keep"]]
+    assert len(pieces) == len(kept)
+    for i in range(len(kept) - 1):
+        heard = (pieces[i]["end"] - kept[i]["end"]) + (kept[i + 1]["start"] - pieces[i + 1]["start"])
+        # within about one picture frame (1/30 s) either side
+        assert abs(heard - gap) < 0.07, (gap_ms, i, round(heard, 3))
 
 
 def test_switching_take_and_removing_a_line(recording):
@@ -79,7 +86,7 @@ def test_switching_take_and_removing_a_line(recording):
     sel = project.default_selection()
     sel[1] = {"kept": True, "take": 1}  # the "every single day" take instead
     sel[3] = {"kept": False, "take": 0}  # drop the outro
-    pieces = project.pieces(sel, PAD)
+    pieces = project.pieces(sel, GAP)
     single_day, outro = truth["lines"][2], truth["lines"][6]
     assert any(p["start"] <= single_day["start"] and p["end"] >= single_day["end"] for p in pieces)
     assert all(overlap(p["start"], p["end"], outro["start"], outro["end"]) == 0 for p in pieces)
@@ -90,9 +97,9 @@ def test_export_makes_the_right_video_and_leaves_original_alone(recording, zoom,
     video, _, project = recording
     before = hashlib.sha256(video.read_bytes()).hexdigest()
     sel = project.default_selection()
-    out = project.export(sel, PAD, zoom, target=tmp_path / f"cut_{zoom}.mp4")
+    out = project.export(sel, GAP, zoom, target=tmp_path / f"cut_{zoom}.mp4")
     assert hashlib.sha256(video.read_bytes()).hexdigest() == before
-    expected = sum(p["end"] - p["start"] for p in project.pieces(sel, PAD))
+    expected = sum(p["end"] - p["start"] for p in project.pieces(sel, GAP))
     info = media.probe(out)
     assert abs(info["duration"] - expected) < 0.15, (info["duration"], expected)
     assert (info["width"], info["height"]) == (1280, 720)

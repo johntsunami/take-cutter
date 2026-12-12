@@ -17,6 +17,7 @@ PAUSE_SPLIT = 0.7         # seconds of silence that always starts a new utteranc
 SAME_LINE = 0.6           # how alike two takes must be to count as the same line
 LOOKBACK_LINES = 4        # compare with this many recent lines
 LOOKBACK_SECONDS = 120.0  # ...said within this many seconds
+SENTENCE_PAUSE = 1.2      # a pause this short, not after a full stop, is part of the sentence
 COMPLETE_SHARE = 0.8      # a take is "complete" if it has 80% of the longest take's words
 
 
@@ -160,3 +161,24 @@ def pick_take(line: Line) -> None:
 
 def analyse(words: list[dict], script: str | None = None) -> list[Line]:
     return group_into_lines(split_utterances(words), script)
+
+
+def same_sentence(a: Utterance, b: Utterance) -> bool:
+    """Is b the rest of the sentence a started (a short pause, and a didn't end the sentence)?"""
+    return a.words[-1]["word"].strip()[-1:] not in ".?!" and b.start - a.end <= SENTENCE_PAUSE
+
+
+def kept_spans(kept: list[tuple[Utterance, int]], all_utts: list[Utterance]) -> list[tuple[float, float, list[int]]]:
+    """Join kept takes that are really one sentence, so the pause inside it is never shortened.
+    kept: (take, line id) pairs. Returns (start, end, line ids) in time order."""
+    order = {id(u): i for i, u in enumerate(sorted(all_utts, key=lambda u: u.start))}
+    spans: list[tuple[float, float, list[int]]] = []
+    prev: Utterance | None = None
+    for u, line_id in sorted(kept, key=lambda k: k[0].start):
+        if prev is not None and order[id(u)] == order[id(prev)] + 1 and same_sentence(prev, u):
+            s, _, ids = spans[-1]
+            spans[-1] = (s, u.end, ids + [line_id])
+        else:
+            spans.append((u.start, u.end, [line_id]))
+        prev = u
+    return spans
