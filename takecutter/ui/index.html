@@ -23,8 +23,8 @@
       <div class="hint">.mp4 or .mov, up to about an hour. Your video stays on this computer.</div>
     </div>
     <details class="script">
-      <summary>I have a script (optional)</summary>
-      <p class="hint">Paste what you meant to say. It's only used to match your lines more accurately. You don't need one.</p>
+      <summary>I have a script, or names I'll say (optional)</summary>
+      <p class="hint">Paste what you meant to say, or just the names you'll mention (players, places, brands). The app then hears those names correctly and matches your lines better. You don't need this.</p>
       <textarea id="script" rows="8" placeholder="Paste your script here…"></textarea>
     </details>
   </section>
@@ -43,6 +43,7 @@
   <section id="review" class="screen" hidden>
     <aside class="side">
       <div class="player">
+        <button id="grow" class="grow" title="Make the video bigger or smaller (or drag the line beside it)">⤢ Bigger</button>
         <div id="screenbox" class="screenbox">
           <video id="video" class="active" preload="auto"></video>
           <video id="video2" preload="auto"></video>
@@ -58,7 +59,7 @@
           <span class="slider-row"><span class="end-label">Shorter</span><input id="gap" type="range" min="60" max="1200" step="10" value="500"><span class="end-label">Longer</span></span>
           <span class="gap-read"><b id="gap-val">500 ms</b> <span id="gap-note" class="hint"></span>
             <button id="hear-gap" class="small">▶ Hear this pause</button></span>
-          <span class="hint">1000 ms is one second. "Hear this pause" plays the end of one clip and the start of the next. Pauses in the middle of a sentence are never shortened, and no pause is made longer than it really was.</span>
+          <span class="hint">1000 ms is one second. "Hear this pause" plays the end of one clip and the start of the next. Short pauses inside a sentence are left alone (a silence over about a second is shortened too), and no pause is made longer than it really was.</span>
         </label>
 
         <div class="setting">
@@ -72,6 +73,7 @@
       </div>
     </aside>
 
+    <div id="divider" class="divider" title="Drag to make the video bigger or smaller"></div>
     <div class="list-wrap">
       <div class="list-head">
         <h2>Your lines</h2>
@@ -82,9 +84,11 @@
 
     <div class="timeline">
       <div class="tl-bar">
-        <button id="play-all" class="primary">▶ Play all</button>
+        <button id="to-start" class="small" title="Back to the start">⏮</button>
+        <button id="play-all" class="primary">▶ Play</button>
         <span id="tl-time" class="tl-time">0:00 / 0:00</span>
-        <span id="tl-hint" class="hint">Each block is one clip of the finished video. Click a clip to choose it. To choose several, hold Ctrl while clicking, or drag across them. Then press Delete, or right-click.</span>
+        <button id="split" title="Split the clip in two where the red line is (S key)">✂ Split here</button>
+        <span id="tl-hint" class="hint">Click a clip to choose it (hold Ctrl for several, or drag across them), then press Delete. Drag a clip's edge to trim it. Drag the red line to move through the video.</span>
         <span id="clip-tools" class="clip-tools" hidden>
           <b id="clip-name"></b>
           <button id="clip-play">▶ Play</button>
@@ -93,10 +97,15 @@
           <button id="clip-clear" class="small">Choose none</button>
         </span>
         <span class="spacer"></span>
-        <button id="undo" disabled>↶ Undo delete</button>
+        <button id="undo" disabled>↶ Undo</button>
         <button id="tl-size" title="Make the timeline smaller, to see more above it">▾ Smaller</button>
       </div>
-      <div id="track" class="track"><div id="playhead" class="playhead" hidden></div><div id="lasso" class="lasso" hidden></div></div>
+      <div id="track" class="track">
+        <div id="ruler" class="ruler" title="Click or drag here to move the red line"></div>
+        <div id="lane" class="lane"></div>
+        <div id="playhead" class="playhead" hidden><div id="ph-knob" class="ph-knob" title="Drag to move through the video"></div></div>
+        <div id="lasso" class="lasso" hidden></div>
+      </div>
     </div>
   </section>
 </main>
@@ -107,7 +116,8 @@
   <button data-act="from">▶ Play from here</button>
   <hr>
   <button data-act="delete" id="ctx-delete" class="danger">✕ Delete this clip</button>
-  <button data-act="undo" id="ctx-undo">↶ Undo delete</button>
+  <button data-act="split" id="ctx-split">✂ Split here</button>
+  <button data-act="undo" id="ctx-undo">↶ Undo</button>
 </div>
 
 <!-- "clip deleted" message with an undo button -->

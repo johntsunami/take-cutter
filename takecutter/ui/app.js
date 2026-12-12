@@ -5,6 +5,7 @@ const api = () => window.pywebview.api;
 const state = {
   data: null, sel: {}, defaults: {}, gap: 0.5, zoom: false, open: new Set(), useAudio: false,
   plan: { pieces: [], total: 0 }, picked: new Set(), anchor: null, undo: [],
+  edits: { removed: [], splits: [] }, head: 0, pxPerSec: 40,
 };
 const ZOOM = 1.08; // matches the export's "slight zoom"
 
@@ -62,7 +63,6 @@ function stopPlaying() {
   for (const m of players()) m.pause();
   if (play.btn) { play.btn.classList.remove("playing"); play.btn.textContent = play.btn.dataset.label || "▶"; }
   play.segs = null; play.btn = null;
-  $("playhead").hidden = true;
   document.querySelectorAll(".clip.now").forEach((c) => c.classList.remove("now"));
 }
 function playSegments(segs, btn, onSeg) {
@@ -70,12 +70,12 @@ function playSegments(segs, btn, onSeg) {
   if (!segs.length) return;
   const [a, b] = players();
   Object.assign(play, { segs, i: 0, cur: 0, btn, onSeg });
-  if (btn) { btn.dataset.label = btn.dataset.label || btn.textContent; btn.classList.add("playing"); btn.textContent = "■ Stop"; if (btn.classList.contains("play")) btn.textContent = "■"; }
+  if (btn) { btn.dataset.label = btn.dataset.label || btn.textContent; btn.classList.add("playing"); btn.textContent = btn.dataset.stop || "■ Stop"; if (btn.classList.contains("play")) btn.textContent = "■"; }
   prepare(a, segs[0]);
   if (segs[1]) prepare(b, segs[1]);
   a.classList.add("active"); b.classList.remove("active");
   a.play();
-  if (onSeg) onSeg(0);
+  if (onSeg) onSeg(0, segs[0].start - (segs[0].from ?? segs[0].start));
   const tick = () => {
     if (play.segs !== segs) return;
     const ms = players(), m = ms[play.cur], seg = segs[play.i];
@@ -88,9 +88,9 @@ function playSegments(segs, btn, onSeg) {
       next.classList.add("active"); m.classList.remove("active");
       next.play();
       play.cur = 1 - play.cur;
-      if (onSeg) onSeg(play.i);
+      if (onSeg) onSeg(play.i, segs[play.i].start - (segs[play.i].from ?? segs[play.i].start));
       if (segs[play.i + 1]) prepare(m, segs[play.i + 1]);
-    } else if (onSeg) onSeg(play.i, m.currentTime - seg.start);
+    } else if (onSeg) onSeg(play.i, m.currentTime - (seg.from ?? seg.start));
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
@@ -131,10 +131,7 @@ function onMediaError() {
   if (state.data && state.preview === "original") { state.preview = null; needPreview(); }
 }
 $("video").addEventListener("error", onMediaError);
-$("video").addEventListener("loadedmetadata", () => {
-  const v = $("video");
-  if (v.videoWidth) $("screenbox").style.aspectRatio = `${v.videoWidth} / ${v.videoHeight}`;
-});
+$("video").addEventListener("loadedmetadata", () => fitVideo());
 
 async function playLine(line, take, btn) {
   if (play.btn === btn) return stopPlaying();
@@ -226,40 +223,65 @@ function render() {
 
 // ---------- the clip timeline ----------
 // state.picked holds the chosen clips (by number). Click = choose one, Ctrl+click = add/remove,
-// Shift+click = a range, drag across the track = everything the box touches.
+// Shift+click = a range, drag across the clips = everything the box touches.
+// state.head is the red line: a time in the finished video. Your own edits (trimmed edges, split
+// points, cut-out parts) live in state.edits, in the original video's seconds.
 function lineText(id) {
   const line = state.data.lines[id];
   return line.takes[state.sel[id].take].text;
 }
 function clipSegs(from = 0, to = state.plan.pieces.length) {
   return state.plan.pieces.slice(from, to).map((p, k) => ({
-    start: p.start, end: p.end, zoom: state.zoom && (from + k) % 2 === 1, clip: from + k,
+    start: p.start, end: p.end, from: p.start, zoom: state.zoom && (from + k) % 2 === 1, clip: from + k,
   }));
 }
 function pickedList() { return [...state.picked].filter((i) => i < state.plan.pieces.length).sort((a, b) => a - b); }
+function offsets() {
+  let t = 0;
+  return state.plan.pieces.map((p) => { const o = t; t += p.end - p.start; return o; });
+}
+// a time in the finished video -> which clip, and where in the original video
+function locate(T) {
+  const ps = state.plan.pieces;
+  let t = 0;
+  for (let i = 0; i < ps.length; i++) {
+    const d = ps[i].end - ps[i].start;
+    if (T < t + d || i === ps.length - 1) return { i, src: ps[i].start + Math.min(d, Math.max(0, T - t)), into: Math.min(d, Math.max(0, T - t)) };
+    t += d;
+  }
+  return null;
+}
 function renderTimeline() {
-  const track = $("track");
-  track.querySelectorAll(".clip").forEach((c) => c.remove());
+  const lane = $("lane");
+  lane.innerHTML = "";
   const pieces = state.plan.pieces;
-  const usable = Math.max(300, track.clientWidth - 16 - pieces.length * 6);
-  const pxPerSec = Math.min(140, Math.max(28, usable / Math.max(1, state.plan.total)));
+  const usable = Math.max(300, $("track").clientWidth - 16 - pieces.length * 6);
+  state.pxPerSec = Math.min(140, Math.max(28, usable / Math.max(1, state.plan.total)));
   pieces.forEach((p, i) => {
     const c = el("div", "clip" + (state.picked.has(i) ? " selected" : "") + (state.zoom && i % 2 ? " zoomed" : ""));
     c.dataset.clip = i;
-    c.style.width = `${Math.max(64, (p.end - p.start) * pxPerSec)}px`;
+    c.style.width = `${Math.max(64, (p.end - p.start) * state.pxPerSec)}px`;
     c.title = p.lines.map(lineText).join(" ");
     c.appendChild(el("div", "clip-num", `${i + 1}`));
     c.appendChild(el("div", "clip-text", p.lines.map(lineText).join(" ")));
     c.appendChild(el("div", "clip-len", `${(p.end - p.start).toFixed(1)} s`));
+    for (const side of ["l", "r"]) {
+      const g = el("div", `grip ${side}`);
+      g.title = side === "l" ? "Drag to trim the start of this clip" : "Drag to trim the end of this clip";
+      g.onmousedown = (e) => startTrim(e, i, side);
+      g.onclick = (e) => e.stopPropagation();
+      c.appendChild(g);
+    }
     c.onclick = (e) => { if (!lasso.justDid) selectClip(i, e); };
     c.ondblclick = () => playSegments(clipSegs(i, i + 1), $("clip-play"), (k, into) => followPlayhead(i, into));
-    c.oncontextmenu = (e) => { e.preventDefault(); openMenu(i, e.clientX, e.clientY); };
-    track.appendChild(c);
+    c.oncontextmenu = (e) => { e.preventDefault(); seekFromX(e.clientX); openMenu(i, e.clientX, e.clientY); };
+    lane.appendChild(c);
   });
-  $("tl-time").textContent = `0:00 / ${clock(state.plan.total)}`;
+  $("ruler").style.width = `${lane.scrollWidth}px`;
   $("undo").disabled = !state.undo.length;
-  $("undo").textContent = state.undo.length > 1 ? `↶ Undo delete (${state.undo.length})` : "↶ Undo delete";
+  $("undo").textContent = state.undo.length > 1 ? `↶ Undo (${state.undo.length})` : "↶ Undo";
   $("play-all").disabled = !pieces.length;
+  $("split").disabled = !pieces.length;
   const picked = pickedList();
   $("clip-tools").hidden = !picked.length;
   $("tl-hint").hidden = !!picked.length;
@@ -270,6 +292,67 @@ function renderTimeline() {
     $("clip-delete").textContent = picked.length === 1 ? "Delete this clip" : `Delete ${picked.length} clips`;
     $("clip-play").textContent = picked.length === 1 ? "▶ Play this clip" : "▶ Play these";
   }
+  drawHead();
+}
+// ---- the red line ----
+function drawHead(scroll = false) {
+  const total = state.plan.total;
+  state.head = Math.min(Math.max(0, state.head || 0), total);
+  $("tl-time").textContent = `${clock(state.head)} / ${clock(total)}`;
+  const at = locate(state.head);
+  const clips = $("lane").querySelectorAll(".clip");
+  const c = at && clips[at.i];
+  if (!c) { $("playhead").hidden = true; return; }
+  const p = state.plan.pieces[at.i];
+  const frac = Math.min(1, Math.max(0, at.into / (p.end - p.start)));
+  $("playhead").hidden = false;
+  $("playhead").style.left = `${c.offsetLeft + frac * c.offsetWidth}px`;
+  const track = $("track");
+  if (scroll && (c.offsetLeft < track.scrollLeft || c.offsetLeft + 80 > track.scrollLeft + track.clientWidth)) {
+    track.scrollLeft = c.offsetLeft - 40;
+  }
+}
+function followPlayhead(i, into = 0) {
+  $("lane").querySelectorAll(".clip").forEach((c, k) => c.classList.toggle("now", k === i));
+  state.head = offsets()[i] + into;
+  drawHead(true);
+}
+// show the picture at the red line, without playing
+function showFrame() {
+  const at = locate(state.head);
+  if (!at) return;
+  const seg = clipSegs(at.i, at.i + 1)[0];
+  const m = players().find((x) => x.classList.contains("active")) || players()[0];
+  m.style.transform = seg.zoom ? `scale(${ZOOM})` : "";
+  m.currentTime = at.src;
+}
+function seekTo(T) {
+  if (play.segs) stopPlaying();
+  state.head = T;
+  drawHead();
+  showFrame();
+}
+function seekFromX(clientX) {
+  const track = $("track");
+  const x = clientX - track.getBoundingClientRect().left + track.scrollLeft;
+  const clips = [...$("lane").querySelectorAll(".clip")];
+  const offs = offsets();
+  let T = state.plan.total;
+  for (let k = 0; k < clips.length; k++) {
+    const c = clips[k], d = state.plan.pieces[k].end - state.plan.pieces[k].start;
+    if (x < c.offsetLeft) { T = offs[k]; break; }
+    if (x <= c.offsetLeft + c.offsetWidth) { T = offs[k] + d * (x - c.offsetLeft) / c.offsetWidth; break; }
+  }
+  seekTo(T);
+}
+const seek = { on: false };
+for (const id of ["ruler", "ph-knob"]) {
+  $(id).addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    e.stopPropagation(); e.preventDefault();
+    seek.on = true;
+    seekFromX(e.clientX);
+  });
 }
 function afterPick() {
   stopPlaying();
@@ -294,7 +377,88 @@ function selectClip(i, e = {}) {
 }
 function clearPicked() { state.picked = new Set(); state.anchor = null; afterPick(); }
 
-// drag a box across the track to choose several clips at once
+// ---- trimming a clip by dragging its edge ----
+const trim = { on: false };
+function startTrim(e, i, side) {
+  if (e.button !== 0) return;
+  e.stopPropagation(); e.preventDefault();
+  stopPlaying();
+  const ps = state.plan.pieces, p = ps[i], prev = ps[i - 1], next = ps[i + 1];
+  // the edge can go back out as far as the app first kept it (or the next part of a split clip)
+  const lim = side === "l"
+    ? [prev && prev.base[0] === p.base[0] ? prev.end : p.base[0], p.end - 0.3]
+    : [p.start + 0.3, next && next.base[0] === p.base[0] ? next.start : p.base[1]];
+  const edge0 = side === "l" ? p.start : p.end;
+  Object.assign(trim, { on: true, i, side, x0: e.clientX, edge0, edge: edge0, lim, grip: e.target,
+    clip: e.target.parentElement, w0: e.target.parentElement.offsetWidth });
+  e.target.classList.add("dragging");
+  const tip = el("div", "trim-tip");
+  tip.id = "trim-tip";
+  document.body.appendChild(tip);
+}
+function moveTrim(e) {
+  const d = (e.clientX - trim.x0) / state.pxPerSec;
+  trim.edge = Math.min(trim.lim[1], Math.max(trim.lim[0], trim.edge0 + d));
+  const change = trim.edge - trim.edge0;
+  trim.clip.style.width = `${Math.max(24, trim.w0 + (trim.side === "l" ? -change : change) * state.pxPerSec)}px`;
+  const tip = $("trim-tip");
+  const p = state.plan.pieces[trim.i];
+  const len = trim.side === "l" ? p.end - trim.edge : trim.edge - p.start;
+  tip.textContent = `${change > 0 === (trim.side === "l") ? "Cutting" : "Keeping"} ${Math.abs(change).toFixed(1)} s · clip is now ${len.toFixed(1)} s`;
+  tip.style.left = `${e.clientX + 12}px`;
+  tip.style.top = `${e.clientY - 36}px`;
+  const m = players().find((x) => x.classList.contains("active")) || players()[0];
+  m.currentTime = trim.edge; // show the picture right at the new edge
+}
+function endTrim() {
+  trim.on = false;
+  trim.grip.classList.remove("dragging");
+  if ($("trim-tip")) $("trim-tip").remove();
+  const { i, side, edge0, edge } = trim;
+  if (Math.abs(edge - edge0) < 0.02) { renderTimeline(); return; }
+  remember([i]);
+  if (side === "l") edge > edge0 ? addRemoved(edge0, edge) : unremove(edge, edge0);
+  else edge < edge0 ? addRemoved(edge, edge0) : unremove(edge0, edge);
+  state.picked = new Set([i]);
+  state.anchor = i;
+  changed();
+}
+function addRemoved(a, b) {
+  const all = [...state.edits.removed, [a, b]].sort((x, y) => x[0] - y[0]);
+  const merged = [];
+  for (const [s, e] of all) {
+    const last = merged[merged.length - 1];
+    if (last && s <= last[1] + 1e-4) last[1] = Math.max(last[1], e); else merged.push([s, e]);
+  }
+  state.edits.removed = merged;
+}
+function unremove(a, b) {
+  const out = [];
+  for (const [s, e] of state.edits.removed) {
+    if (e <= a || s >= b) { out.push([s, e]); continue; }
+    if (s < a) out.push([s, a]);
+    if (e > b) out.push([b, e]);
+  }
+  state.edits.removed = out;
+}
+function splitHere() {
+  const at = locate(state.head);
+  if (!at) return;
+  const p = state.plan.pieces[at.i];
+  if (at.src < p.start + 0.15 || at.src > p.end - 0.15) {
+    toast("Move the red line into the middle of a clip to split it.");
+    return;
+  }
+  stopPlaying();
+  remember([at.i]);
+  state.edits.splits.push(Math.round(at.src * 1000) / 1000);
+  state.picked = new Set([at.i + 1]);
+  state.anchor = at.i + 1;
+  toast("Clip split in two. Choose a part and press Delete to cut it out.");
+  changed();
+}
+
+// drag a box across the clips to choose several at once
 const lasso = { on: false, x0: 0, y0: 0, base: null, justDid: false };
 $("track").addEventListener("mousedown", (e) => {
   if (e.button !== 0) return;
@@ -303,6 +467,8 @@ $("track").addEventListener("mousedown", (e) => {
     base: (e.ctrlKey || e.metaKey) ? new Set(state.picked) : new Set(), justDid: false });
 });
 document.addEventListener("mousemove", (e) => {
+  if (trim.on) return moveTrim(e);
+  if (seek.on) return seekFromX(e.clientX);
   if (!lasso.down) return;
   const track = $("track"), r = track.getBoundingClientRect();
   const x = e.clientX - r.left + track.scrollLeft, y = e.clientY - r.top;
@@ -313,7 +479,7 @@ document.addEventListener("mousemove", (e) => {
   Object.assign($("lasso").style, { left: `${left}px`, width: `${right - left}px`, top: `${top}px`, height: `${bottom - top}px` });
   $("lasso").hidden = false;
   const picked = new Set(lasso.base);
-  track.querySelectorAll(".clip").forEach((c) => {
+  $("lane").querySelectorAll(".clip").forEach((c) => {
     const touches = c.offsetLeft < right && c.offsetLeft + c.offsetWidth > left &&
       c.offsetTop < bottom && c.offsetTop + c.offsetHeight > top;
     c.classList.toggle("selected", touches || picked.has(+c.dataset.clip));
@@ -324,6 +490,8 @@ document.addEventListener("mousemove", (e) => {
   if (e.clientX < r.left + 30) track.scrollLeft -= 12;
 });
 document.addEventListener("mouseup", () => {
+  if (trim.on) return endTrim();
+  if (seek.on) { seek.on = false; return; }
   if (!lasso.down) return;
   lasso.down = false;
   $("lasso").hidden = true;
@@ -335,9 +503,9 @@ document.addEventListener("mouseup", () => {
   state.anchor = pickedList()[0] ?? null;
   afterPick();
 });
-// a click on the empty part of the track chooses nothing
+// a click on the empty part of the timeline chooses nothing
 $("track").addEventListener("click", (e) => {
-  if (e.target === $("track") && !lasso.justDid && state.picked.size) clearPicked();
+  if ((e.target === $("track") || e.target === $("lane")) && !lasso.justDid && state.picked.size) clearPicked();
 });
 
 let toastTimer = null;
@@ -347,17 +515,21 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { $("toast").hidden = true; }, 10000);
 }
-// Every delete (clips, or a line deleted for good) is one undo step holding the lines as they were.
-function remember(clips, ids) {
-  state.undo.push({ clips, lines: ids.map((id) => ({ id, ...state.sel[id] })) });
+// Every change on the timeline (delete, trim, split, delete for good) is one Undo step.
+function remember(clips) {
+  state.undo.push({ clips, snap: JSON.parse(JSON.stringify({ sel: state.sel, edits: state.edits })) });
 }
 function deleteClips() {
   const picked = pickedList();
   if (!picked.length) return;
   stopPlaying();
-  const ids = picked.flatMap((i) => state.plan.pieces[i].lines);
-  remember(picked, ids);
-  for (const id of ids) state.sel[id].kept = false;
+  remember(picked);
+  for (const i of picked) {
+    const p = state.plan.pieces[i];
+    // a whole line goes (and can be brought back from the list); part of a clip is cut out
+    if (p.whole) for (const id of p.lines) state.sel[id].kept = false;
+    else addRemoved(p.start, p.end);
+  }
   toast(picked.length === 1 ? `Clip ${picked[0] + 1} deleted. The clips either side are joined up.`
     : `${picked.length} clips deleted. The clips either side are joined up.`);
   // keep one clip chosen (the one that moved into the gap), so you can keep deleting with the Delete key
@@ -369,7 +541,7 @@ function deleteClips() {
 }
 function deleteForGood(id) {
   stopPlaying();
-  remember([], [id]);
+  remember([]);
   Object.assign(state.sel[id], { kept: false, gone: true });
   toast("Line deleted for good.");
   changed();
@@ -377,7 +549,8 @@ function deleteForGood(id) {
 function undoDelete() {
   const last = state.undo.pop();
   if (!last) return;
-  for (const s of last.lines) { const { id, ...rest } = s; state.sel[id] = { ...rest }; }
+  state.sel = last.snap.sel;
+  state.edits = last.snap.edits;
   state.picked = new Set(last.clips);
   state.anchor = last.clips[0] ?? null;
   $("toast").hidden = true;
@@ -405,29 +578,13 @@ $("ctx").onclick = (e) => {
   if (act === "play") $("clip-play").click();
   if (act === "from") $("clip-from").click();
   if (act === "delete") deleteClips();
+  if (act === "split") splitHere();
   if (act === "undo") undoDelete();
 };
 document.addEventListener("mousedown", (e) => { if (!$("ctx").contains(e.target)) closeMenu(); });
 $("track").addEventListener("scroll", closeMenu);
 $("toast-undo").onclick = undoDelete;
 $("toast-close").onclick = () => { $("toast").hidden = true; };
-function followPlayhead(i, into = 0) {
-  const clips = $("track").querySelectorAll(".clip");
-  clips.forEach((c, k) => c.classList.toggle("now", k === i));
-  const c = clips[i];
-  if (!c) return;
-  const p = state.plan.pieces[i];
-  const frac = Math.min(1, Math.max(0, into / (p.end - p.start)));
-  const ph = $("playhead");
-  ph.hidden = false;
-  ph.style.left = `${c.offsetLeft + frac * c.offsetWidth}px`;
-  const before = state.plan.pieces.slice(0, i).reduce((s, q) => s + q.end - q.start, 0);
-  $("tl-time").textContent = `${clock(before + into)} / ${clock(state.plan.total)}`;
-  const track = $("track");
-  if (c.offsetLeft < track.scrollLeft || c.offsetLeft + 80 > track.scrollLeft + track.clientWidth) {
-    track.scrollLeft = c.offsetLeft - 40;
-  }
-}
 // smaller / bigger timeline, remembered for next time
 function setTimelineSmall(small) {
   document.querySelector(".timeline").classList.toggle("small", small);
@@ -435,15 +592,52 @@ function setTimelineSmall(small) {
   $("tl-size").title = small ? "Make the timeline bigger again" : "Make the timeline smaller, to see more above it";
   try { localStorage.setItem("tc-timeline-small", small ? "1" : ""); } catch (e) { /* not important */ }
   if (state.data) renderTimeline();
+  fitVideo();
 }
 $("tl-size").onclick = () => setTimelineSmall(!document.querySelector(".timeline").classList.contains("small"));
-try { setTimelineSmall(localStorage.getItem("tc-timeline-small") === "1"); } catch (e) { /* not important */ }
 async function refreshPlan() {
   clearTimeout(planTimer);
-  state.plan = await api().plan(state.sel, state.gap);
+  state.plan = await api().plan(state.sel, state.gap, { edits: state.edits });
   state.picked = new Set(pickedList());
   return state.plan;
 }
+
+// ---------- the video's size: drag the line beside it, or press Bigger ----------
+function fitVideo() {
+  const box = $("screenbox"), side = document.querySelector(".side"), v = $("video");
+  if (!side || !side.clientWidth) return;
+  const ar = v.videoWidth ? v.videoWidth / v.videoHeight : 16 / 9;
+  const maxH = Math.max(200, Math.min(innerHeight * 0.66, $("review").clientHeight - 40));
+  const w = Math.min(side.clientWidth - 2, maxH * ar);
+  box.style.aspectRatio = "auto";
+  box.style.width = `${w}px`;
+  box.style.height = `${w / ar}px`;
+}
+function setSideWidth(px, save = true) {
+  px = Math.round(Math.min(Math.max(360, innerWidth - 560), Math.max(320, px)));
+  $("review").style.setProperty("--side-w", `${px}px`);
+  $("grow").textContent = px > 560 ? "⤡ Smaller" : "⤢ Bigger";
+  if (save) { try { localStorage.setItem("tc-side-w", String(px)); } catch (e) { /* not important */ } }
+  fitVideo();
+}
+$("grow").onclick = () => {
+  const now = parseInt(getComputedStyle($("review")).getPropertyValue("--side-w"), 10) || 420;
+  setSideWidth(now > 560 ? 420 : innerWidth * 0.58);
+};
+const divider = { on: false };
+$("divider").addEventListener("mousedown", (e) => {
+  e.preventDefault();
+  divider.on = true;
+  $("divider").classList.add("dragging");
+});
+document.addEventListener("mousemove", (e) => {
+  if (divider.on) setSideWidth(e.clientX - $("review").getBoundingClientRect().left - 20);
+});
+document.addEventListener("mouseup", () => {
+  if (divider.on) { divider.on = false; $("divider").classList.remove("dragging"); }
+});
+try { setTimelineSmall(localStorage.getItem("tc-timeline-small") === "1"); } catch (e) { /* not important */ }
+try { setSideWidth(parseInt(localStorage.getItem("tc-side-w"), 10) || 420, false); } catch (e) { /* not important */ }
 
 // ---------- after any change ----------
 let planTimer = null;
@@ -491,6 +685,7 @@ window.TC = {
   loaded(data) {
     state.data = data;
     state.sel = {}; state.defaults = {}; state.open = new Set(); state.picked = new Set(); state.anchor = null; state.undo = [];
+    state.edits = { removed: [], splits: [] }; state.head = 0;
     for (const l of data.lines) {
       state.sel[l.id] = { kept: true, take: l.chosen };
       state.defaults[l.id] = { kept: true, take: l.chosen };
@@ -510,6 +705,7 @@ window.TC = {
     $("export-hint").textContent =
       `When you're happy, press “Export finished video” at the top right. It's saved next to your original as “${data.name.slice(0, dot)} - cut${data.name.slice(dot)}”. Your original is never changed.`;
     show("review");
+    fitVideo();
     if (!data.lines.length) {
       dialog("No speech found", "The app couldn't hear anyone speaking in this video.", [["OK", closeDialog, true]]);
     }
@@ -587,10 +783,19 @@ $("hear-gap").onclick = async () => {
 for (const r of document.querySelectorAll('input[name="jump"]')) {
   r.onchange = () => { state.zoom = r.value === "zoom" && r.checked; stopPlaying(); renderTimeline(); };
 }
+// Play carries on from the red line; pressing it again pauses there.
+$("play-all").dataset.stop = "⏸ Pause";
 $("play-all").onclick = () => {
   if (play.btn === $("play-all")) return stopPlaying();
-  playSegments(clipSegs(), $("play-all"), followPlayhead);
+  if (state.head >= state.plan.total - 0.05) state.head = 0;
+  const at = locate(state.head);
+  if (!at) return;
+  const segs = clipSegs(at.i);
+  segs[0].start = at.src;
+  playSegments(segs, $("play-all"), (k, into) => followPlayhead(at.i + k, into));
 };
+$("to-start").onclick = () => seekTo(0);
+$("split").onclick = splitHere;
 $("clip-play").onclick = () => {
   if (play.btn === $("clip-play")) return stopPlaying();
   const picked = pickedList();
@@ -620,13 +825,18 @@ document.addEventListener("keydown", (e) => {
     afterPick();
   }
   if (e.key === " " && e.target.tagName !== "BUTTON") { e.preventDefault(); $("play-all").click(); }
+  if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); splitHere(); }
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    e.preventDefault();
+    seekTo(state.head + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 0.1));
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undoDelete(); }
 });
-window.addEventListener("resize", () => { if (state.data) renderTimeline(); });
+window.addEventListener("resize", () => { fitVideo(); if (state.data) renderTimeline(); });
 $("export").onclick = () => {
   stopPlaying();
   dialog("Making your finished video…", "0%", [], 0);
-  api().export(state.sel, state.gap, state.zoom);
+  api().export(state.sel, state.gap, { edits: state.edits, zoom: state.zoom });
 };
 
 // highlight the drop area while a file is dragged over the window (Python handles the actual drop)

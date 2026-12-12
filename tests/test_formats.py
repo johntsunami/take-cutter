@@ -39,7 +39,7 @@ def test_export_keeps_shape_size_frame_rate_and_colour(base, kind, shown, fps):
     project = Project(source)
     project.analyse()
     assert len(project.lines) == 4
-    out = project.export(project.default_selection(), 0.5, zoom=True)  # zoom: the tricky path
+    out = project.export(project.default_selection(), 0.5, {"zoom": True})  # zoom: the tricky path
     got = media.probe(out)
 
     assert (got["width"], got["height"]) == shown, got          # same size, same way up

@@ -95,8 +95,8 @@ def test_walk_through_the_screen(page):
     def played_while(button):
         page.evaluate("window.__played = []")
         button.click()
-        expect(button).to_contain_text("Stop")
-        expect(button).not_to_contain_text("Stop", timeout=30_000)
+        expect(button).to_have_class(re.compile("playing"))
+        expect(button).not_to_have_class(re.compile("playing"), timeout=30_000)
         return page.evaluate("window.__played"), page.evaluate("state.plan.pieces")
 
     # "Play all" plays every clip and nothing that was cut
@@ -125,7 +125,7 @@ def test_walk_through_the_screen(page):
     expect(clips).to_have_count(3)
     expect(rows.nth(1)).to_have_class(re.compile("removed"))
     expect(page.locator("#summary")).to_contain_text("3 of 4 lines kept")
-    page.get_by_role("button", name="Undo delete").click()
+    page.locator("#undo").click()
     expect(clips).to_have_count(4)
     expect(page.locator("#summary")).to_contain_text("4 of 4 lines kept")
     # the Delete key works too
@@ -169,7 +169,7 @@ def test_walk_through_the_screen(page):
     expect(clips).to_have_count(2)
     expect(page.locator("#toast")).to_contain_text("2 clips deleted")
     expect(page.locator("#summary")).to_contain_text("2 of 4 lines kept")
-    page.get_by_role("button", name="Undo delete").click()
+    page.locator("#undo").click()
     expect(clips).to_have_count(4)
     expect(page.locator("#summary")).to_contain_text("4 of 4 lines kept")
     assert picked() == [1, 2]
@@ -198,6 +198,77 @@ def test_walk_through_the_screen(page):
     snap(page, "5e-small-timeline")
     page.get_by_role("button", name="▴ Bigger").click()
     assert abs(page.locator(".timeline").bounding_box()["height"] - tall) < 2
+
+    # ---- the red line: Play pauses and carries on where it stopped ----
+    play_btn = page.locator("#play-all")
+    play_btn.click()
+    expect(play_btn).to_contain_text("Pause")
+    page.wait_for_function("state.head > 3")
+    play_btn.click()
+    expect(play_btn).to_contain_text("Play")
+    paused_at = page.evaluate("state.head")
+    page.wait_for_timeout(400)
+    assert page.evaluate("state.head") == paused_at
+    page.evaluate("window.__played = []")
+    play_btn.click()
+    page.wait_for_timeout(300)
+    play_btn.click()
+    where = page.evaluate(f"locate({paused_at})")
+    assert abs(page.evaluate("window.__played[0]") - where["src"]) < 0.25   # not back at the start
+    # the ⏮ button goes back to the start
+    page.locator("#to-start").click()
+    assert page.evaluate("state.head") == 0
+    # click the strip above the clips: the red line jumps there and the picture follows
+    c3, ruler = clips.nth(2).bounding_box(), page.locator("#ruler").bounding_box()
+    page.mouse.click(c3["x"] + c3["width"] / 2, ruler["y"] + ruler["height"] / 2)
+    at = page.evaluate("locate(state.head)")
+    assert at["i"] == 2
+    p3 = page.evaluate("state.plan.pieces[2]")
+    assert abs(at["src"] - (p3["start"] + p3["end"]) / 2) < 0.4
+    assert abs(page.evaluate("document.querySelector('#screenbox video.active').currentTime") - at["src"]) < 0.1
+    # ...or drag the red line itself
+    knob = page.locator("#ph-knob").bounding_box()
+    page.mouse.move(knob["x"] + 8, knob["y"] + 8)
+    page.mouse.down()
+    c2 = clips.nth(1).bounding_box()
+    page.mouse.move(c2["x"] + 10, knob["y"] + 8, steps=6)
+    page.mouse.up()
+    assert page.evaluate("locate(state.head).i") == 1
+
+    # ---- split a clip where the red line is, cut out one part, and undo ----
+    before = page.evaluate("state.plan.pieces")
+    page.mouse.click(c3["x"] + c3["width"] / 2, ruler["y"] + ruler["height"] / 2)
+    page.keyboard.press("s")
+    expect(clips).to_have_count(5)
+    snap(page, "5f-split")
+    expect(page.locator("#clip-name")).to_contain_text("Clip 4")
+    page.keyboard.press("Delete")
+    expect(clips).to_have_count(4)
+    expect(page.locator("#summary")).to_contain_text("4 of 4 lines kept")   # part of a line, not the line
+    cut = page.evaluate("state.plan.pieces[2]")
+    assert cut["start"] == before[2]["start"] and cut["end"] < before[2]["end"] - 0.5
+    page.keyboard.press("Control+z")
+    page.keyboard.press("Control+z")
+    page.wait_for_function(f"JSON.stringify(state.plan.pieces.map(p => [p.start, p.end])) === '{[[p['start'], p['end']] for p in before]}'.replace(/ /g, '')")
+
+    # ---- trim: drag the left edge of clip 1 to cut off its start ----
+    c1 = clips.nth(0).bounding_box()
+    page.mouse.move(c1["x"] + 3, c1["y"] + c1["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(c1["x"] + 45, c1["y"] + c1["height"] / 2, steps=6)
+    expect(page.locator("#trim-tip")).to_contain_text("Cutting")
+    page.mouse.up()
+    page.wait_for_function(f"state.plan.pieces[0].start > {before[0]['start'] + 0.15}")
+    assert page.evaluate("state.edits.removed.length") == 1
+    page.keyboard.press("Control+z")
+    page.wait_for_function(f"state.plan.pieces[0].start === {before[0]['start']}")
+
+    # ---- a bigger video ----
+    small_w = page.locator("#screenbox").bounding_box()["width"]
+    page.locator("#grow").click()
+    assert page.locator("#screenbox").bounding_box()["width"] > small_w + 100
+    snap(page, "5g-bigger-video")
+    page.locator("#grow").click()
 
     # a longer pause makes the finished video longer
     before = page.locator("#summary").inner_text()

@@ -6,9 +6,8 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
+from . import looks
 from .media import NO_WINDOW, tool
-
-ZOOM = 1.08  # "slight zoom": every other piece is shown 8% closer
 _running: dict = {}  # the export in progress, so quitting the app can stop it cleanly
 
 
@@ -49,7 +48,7 @@ def video_settings(info: dict) -> list[str]:
     return out + ["-fps_mode", "passthrough"]
 
 
-def filter_graph(pieces: list[dict], info: dict, zoom_every_other: bool) -> str:
+def filter_graph(pieces: list[dict], info: dict) -> str:
     n = len(pieces)
     w, h = info["width"] // 2 * 2, info["height"] // 2 * 2
     sar = info["sar"].replace(":", "/")
@@ -57,8 +56,9 @@ def filter_graph(pieces: list[dict], info: dict, zoom_every_other: bool) -> str:
              f"[0:a:{info.get('audio_index', 0)}]asplit={n}" + "".join(f"[a{i}]" for i in range(n))]
     for i, p in enumerate(pieces):
         v = f"[v{i}]trim=start={p['start']:.4f}:end={p['end']:.4f},setpts=PTS-STARTPTS"
-        if zoom_every_other and i % 2 == 1:
-            v += f",crop=iw/{ZOOM}:ih/{ZOOM},scale={w}:{h},setsar={sar}"
+        look = p.get("look")
+        if look and not looks.is_plain(look):
+            v += f",{looks.filter(look, w, h, info['fps'])},setsar={sar}"
         elif (w, h) != (info["width"], info["height"]):
             v += f",scale={w}:{h},setsar={sar}"
         parts.append(v + f"[vo{i}]")
@@ -67,7 +67,7 @@ def filter_graph(pieces: list[dict], info: dict, zoom_every_other: bool) -> str:
     return ";\n".join(parts)
 
 
-def export(source: str | Path, pieces: list[dict], info: dict, zoom_every_other: bool = False,
+def export(source: str | Path, pieces: list[dict], info: dict,
            progress: Callable[[float], None] | None = None, target: Path | None = None) -> Path:
     source = Path(source)
     if not pieces:
@@ -78,7 +78,7 @@ def export(source: str | Path, pieces: list[dict], info: dict, zoom_every_other:
     total = sum(p["end"] - p["start"] for p in pieces)
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "pieces.txt"
-        script.write_text(filter_graph(pieces, info, zoom_every_other), encoding="utf-8")
+        script.write_text(filter_graph(pieces, info), encoding="utf-8")
         cmd = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-nostats",
                "-i", str(source), "-/filter_complex", str(script),
                "-map", "[outv]", "-map", "[outa]",

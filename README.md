@@ -40,8 +40,10 @@ To remove it later: **Settings → Apps → Installed apps → Take Cutter → U
    - **Play all** (or the Space bar) previews the whole finished video without exporting.
    - Click a clip and press **Delete**, or right-click it and choose **Delete**. The clips either side join up.
    - Made a mistake? Click **Undo** (or press Ctrl+Z).
-5. **Choose the pause between sentences** with the slider, and press **▶ Hear this pause** to try it. Pauses in the middle of a sentence are never shortened.
-6. **Click Export finished video** (top right). When it's done, click **Show in folder**.
+5. **Choose the pause between sentences** with the slider, and press **▶ Hear this pause** to try it. Short pauses in the middle of a sentence are left alone; a silence longer than about a second is shortened too.
+6. **Fine-tune on the timeline at the bottom.** Drag a clip's left or right edge to trim dead space. The red line shows where you are: click the strip above the clips (or drag the red line) to move it, press **▶ Play** / **⏸ Pause** to watch from there, and press **✂ Split here** (or **S**) to cut a clip in two, so you can delete one part. Ctrl+click or drag a box to choose several clips. Everything can be undone (Ctrl+Z).
+7. **Want the video bigger?** Press **⤢ Bigger** on the picture, or drag the thin line between the video and your lines.
+8. **Click Export finished video** (top right). When it's done, click **Show in folder**.
 
 ![Right-click a clip to play or delete it](docs/5b-right-click.png)
 

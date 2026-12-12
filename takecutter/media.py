@@ -86,11 +86,15 @@ def probe(path: str | Path) -> dict:
     }
 
 
-def load_audio(path: str | Path, audio_index: int = 0) -> np.ndarray:
-    """The sound as 16 kHz mono numbers between -1 and 1."""
+EVEN_OUT = "dynaudnorm=f=200:g=15:p=0.9:m=20"  # lifts quiet words so the listener hears them
+
+
+def load_audio(path: str | Path, audio_index: int = 0, even: bool = False) -> np.ndarray:
+    """The sound as 16 kHz mono numbers between -1 and 1.
+    even=True evens out loud and quiet parts: only for listening, never for finding silences."""
     out = subprocess.run(
         [tool("ffmpeg"), "-v", "error", "-i", str(path), "-map", f"0:a:{audio_index}", "-ac", "1",
-         "-ar", str(SAMPLE_RATE), "-f", "f32le", "-"],
+         *(["-af", EVEN_OUT] if even else []), "-ar", str(SAMPLE_RATE), "-f", "f32le", "-"],
         capture_output=True, creationflags=NO_WINDOW,
     )
     if out.returncode != 0:

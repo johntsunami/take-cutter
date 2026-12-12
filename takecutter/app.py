@@ -177,21 +177,22 @@ class Api:
 
         threading.Thread(target=work, daemon=True).start()
 
-    def plan(self, selection: dict, gap: float):
-        pieces = state.project.pieces(selection, float(gap))
+    def plan(self, selection: dict, gap: float, options: dict | None = None):
+        options = options or {}
+        pieces = state.project.pieces(selection, float(gap), options.get("edits"), options.get("looks"))
         return {"pieces": pieces, "total": sum(p["end"] - p["start"] for p in pieces)}
 
     def take_range(self, line: int, take: int, gap: float):
         return state.project.take_range(int(line), int(take), float(gap))
 
-    def export(self, selection: dict, gap: float, zoom: bool):
+    def export(self, selection: dict, gap: float, options: dict | None = None):
         if state.busy or not state.project:
             return
         state.busy = True
 
         def work():
             try:
-                out = state.project.export(selection, float(gap), bool(zoom),
+                out = state.project.export(selection, float(gap), options or {},
                                            lambda frac: js("exportProgress", frac))
                 state.last_export = out
                 js("exported", str(out))

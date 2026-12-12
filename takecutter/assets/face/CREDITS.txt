@@ -1,0 +1,3 @@
+version-RFB-320.onnx: "Ultra-Light-Fast-Generic-Face-Detector-1MB" by Linzaer (MIT licence),
+from the ONNX Model Zoo: https://github.com/onnx/models/tree/main/validated/vision/body_analysis/ultraface
+Used only to find where the speaker's face is, so zooms aim at it. Runs on this computer.

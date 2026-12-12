@@ -22,6 +22,36 @@ def speech_threshold(db: np.ndarray) -> float:
     return noise + 0.25 * (speech - noise)
 
 
+def fix_stray_words(words: list[dict], db: np.ndarray, th: float) -> list[dict]:
+    """The listener sometimes stamps the first word after a long pause too early, in the silence
+    ("This ... whole possession" with "This" placed 6 s before the voice starts). A word that lies
+    mostly in silence is moved to where the voice next starts, just before the following word."""
+    n = len(db)
+    out = [dict(w) for w in words]
+    for k, w in enumerate(out):
+        a, b = _idx(w["start"], n), max(_idx(w["end"], n), _idx(w["start"], n) + 1)
+        # mostly silent, and not the last word of a sentence (those can trail off quietly)
+        if a >= n or (db[a:b] >= th).mean() >= 0.4 or w["word"].strip()[-1:] in ".?!":
+            continue
+        nxt = out[k + 1] if k + 1 < len(out) else None
+        if nxt is None:
+            continue
+        # where the voice of the next word starts: walk back from it through the sound
+        j = _idx(nxt["start"], n)
+        ahead = np.nonzero(db[j:j + 30] >= th)[0]
+        if not len(ahead):
+            continue
+        j += int(ahead[0])
+        while j > b and db[j - 1] >= th:
+            j -= 1
+        onset = j * HOP
+        if j <= b or onset > nxt["start"] + 0.05:
+            continue
+        length = min(w["end"] - w["start"], max(0.05, nxt["start"] - onset))
+        w["start"], w["end"] = round(onset, 3), round(min(nxt["start"], onset + length), 3)
+    return out
+
+
 def _idx(t: float, n: int) -> int:
     return int(min(max(round(t / HOP), 0), n - 1))
 
@@ -100,6 +130,68 @@ def real_break_after(start: float, end: float, db: np.ndarray, th: float):
     return r if r and r[0] > start + 0.05 else None
 
 
+LONG_SILENCE = 1.2  # silence this long inside a kept stretch is dead air, not a natural pause
+
+
+def split_dead_air(spans, db: np.ndarray, th: float):
+    """Split kept stretches where you went quiet for LONG_SILENCE or more (e.g. you said a word,
+    stopped to think, then carried on). Each part then gets the usual pause, so dead air is
+    shortened; normal short pauses inside a sentence are left alone."""
+    out = []
+    for start, end, ids in spans:
+        a = start
+        for s, e in quiet_runs(db, th, start, end):
+            if e - s >= LONG_SILENCE and s > a + 0.15 and e < end - 0.15:
+                out.append((a, s, ids))
+                a = e
+        out.append((a, end, ids))
+    return out
+
+
+def apply_edits(pieces: list[dict], removed: list, splits: list, fps: float, min_len: float = 0.12) -> list[dict]:
+    """Your own changes on the timeline, in the original video's seconds:
+    removed - stretches cut out by trimming a clip's edge or deleting part of a clip;
+    splits  - places where a clip is split in two.
+    Every clip gets a key ("first line:part") that stays the same while you edit around it."""
+    removed = sorted((float(a), float(b)) for a, b in removed or [] if b > a)
+    splits = sorted(float(t) for t in splits or [])
+    out = []
+    for p in pieces:
+        parts = [(p["start"], p["end"])]
+        for a, b in removed:
+            nxt = []
+            for s, e in parts:
+                if b <= s or a >= e:
+                    nxt.append((s, e))
+                    continue
+                if a > s:
+                    nxt.append((s, a))
+                if b < e:
+                    nxt.append((b, e))
+            parts = nxt
+        cut = []
+        for s, e in parts:
+            for t in splits:
+                if s + min_len <= t <= e - min_len:
+                    cut.append((s, t))
+                    s = t
+            cut.append((s, e))
+        cut = [(round(round(s * fps) / fps, 4), round(round(e * fps) / fps, 4)) for s, e in cut]
+        cut = [(s, e) for s, e in cut if e - s >= min_len]
+        whole = len(cut) == 1 and abs(cut[0][0] - p["start"]) < 1e-3 and abs(cut[0][1] - p["end"]) < 1e-3
+        for k, (s, e) in enumerate(cut):
+            out.append({"start": s, "end": e, "lines": p["lines"], "whole": whole,
+                        "base": [p["start"], p["end"]], "key": f"{p['lines'][0]}:{k}"})
+    # "whole" (deleting it removes its lines from the list) only if no other clip shares a line
+    uses: dict = {}
+    for p in out:
+        for line in p["lines"]:
+            uses[line] = uses.get(line, 0) + 1
+    for p in out:
+        p["whole"] = p["whole"] and all(uses[line] == 1 for line in p["lines"])
+    return out
+
+
 def plan_pieces(spans: list[tuple[float, float, list[int]]], all_speech: list[tuple[float, float]],
                 db: np.ndarray, gap: float, duration: float, fps: float) -> list[dict]:
     """spans: (start, end, line ids) of each kept stretch of speech, from Whisper's words.
@@ -111,7 +203,7 @@ def plan_pieces(spans: list[tuple[float, float, list[int]]], all_speech: list[tu
     others = sorted(all_speech)
     half = gap / 2
     pieces = []
-    for start, end, line_ids in sorted(spans):
+    for start, end, line_ids in split_dead_air(sorted(spans), db, th):
         prev_end = max((e for s, e in others if e <= start + 1e-6 and s < start - 1e-6), default=0.0)
         next_start = min((s for s, e in others if s >= end - 1e-6 and e > end + 1e-6), default=duration)
         on, off = speech_edges(start, end, db, th, prev_end, next_start)

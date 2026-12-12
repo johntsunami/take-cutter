@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Callable
 
 import numpy as np
@@ -23,7 +24,24 @@ def model():
     return _model
 
 
-def transcribe(audio: np.ndarray, progress: Callable[[float], None] | None = None) -> list[dict]:
+def names_in(script: str | None) -> str | None:
+    """Words from a pasted script that the listener should expect: names and other capitalised
+    words (at the start of a sentence only long ones, so "The" or "After" don't count)."""
+    if not script:
+        return None
+    found: list[str] = []
+    for m in re.finditer(r"(^|[.!?]\s+|\s)([A-Z][\w'-]+)", script.strip(), flags=re.M):
+        starts_sentence = not m.group(1).isspace() or m.group(1) == ""
+        w = m.group(2)
+        if starts_sentence and len(w) < 7:
+            continue
+        if w not in found and w.lower() not in {"i", "i'm", "i'll", "i've", "i'd"}:
+            found.append(w)
+    return " ".join(found[:60]) or None
+
+
+def transcribe(audio: np.ndarray, progress: Callable[[float], None] | None = None,
+               script: str | None = None) -> list[dict]:
     duration = len(audio) / SAMPLE_RATE
     segments, _ = model().transcribe(
         audio,
@@ -34,8 +52,11 @@ def transcribe(audio: np.ndarray, progress: Callable[[float], None] | None = Non
         # or the repeat can get skipped.
         condition_on_previous_text=False,
         # Skip long silences so the model doesn't invent words in them.
+        # Softly said words count as speech too (tested on a real recording: the default
+        # setting dropped quiet names and endings).
         vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 400, "speech_pad_ms": 200},
+        vad_parameters={"threshold": 0.25, "min_silence_duration_ms": 400, "speech_pad_ms": 200},
+        hotwords=names_in(script),
     )
     words: list[dict] = []
     for seg in segments:
