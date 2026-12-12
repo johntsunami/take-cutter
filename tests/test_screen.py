@@ -475,3 +475,82 @@ def test_iphone_video_gets_a_preview_picture(page, tmp_path):
     expect(page.get_by_text("Done!")).to_be_visible(timeout=180_000)
     out = media.probe(iphone.with_name("iphone - cut.mov"))
     assert out["vcodec"] == "hevc" and out["hdr"] and (out["width"], out["height"]) == (1080, 1920)
+
+
+def test_update_screens(browser, page, tmp_path, monkeypatch):
+    """Check for updates -> new version offered -> downloaded and fingerprint-checked; plus the other answers."""
+    page.goto("about:blank")  # the walk-through page would otherwise pick up this page's messages
+    import hashlib
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from takecutter import update
+
+    expect = playwright.expect
+    fake = b"pretend installer " * 200_000
+    routes = {}
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            body = routes.get(self.path)
+            if body is None:
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    monkeypatch.setenv("TAKE_CUTTER_UPDATE_FEED", base + "/releases")
+    monkeypatch.setattr(update, "FEED", base + "/releases")
+    monkeypatch.setattr(update, "FOLDER", tmp_path / "dl")
+
+    def feed(data):
+        routes["/f/Take-Cutter-Setup-9.0.0.exe"] = data
+        routes["/releases"] = json.dumps([{"tag_name": "v9.0.0", "draft": False, "html_url": "x", "assets": [{
+            "name": "Take-Cutter-Setup-9.0.0.exe", "size": len(fake), "browser_download_url": base + "/f/Take-Cutter-Setup-9.0.0.exe",
+            "digest": "sha256:" + hashlib.sha256(fake).hexdigest()}]}]).encode()
+
+    pg = browser.new_page(viewport={"width": 1280, "height": 860}, device_scale_factor=2)
+    try:
+        pg.goto(app.serve_for_test())
+        expect(pg.locator("#version")).to_have_text(f"Take Cutter {app.__version__}")
+
+        # no internet / GitHub not answering
+        pg.get_by_role("button", name="Check for updates").click()
+        expect(pg.locator("#ov-msg")).to_have_text("Couldn't check")
+        pg.locator("#ov-buttons").get_by_role("button", name="Close").click()
+
+        # a newer version: offered in a message and in the bar at the top
+        feed(fake)
+        pg.get_by_role("button", name="Check for updates").click()
+        expect(pg.locator("#ov-msg")).to_have_text("Take Cutter 9.0.0 is ready")
+        expect(pg.locator("#update-bar")).to_be_visible()
+        snap(pg, "13-update-offered")
+        pg.locator("#ov-buttons").get_by_role("button", name="Update now").click()
+        expect(pg.locator("#ov-msg")).to_have_text("Update downloaded and checked", timeout=60_000)
+        assert (tmp_path / "dl" / "Take-Cutter-Setup-9.0.0.exe").read_bytes() == fake
+        pg.locator("#ov-buttons").get_by_role("button", name="Close").click()
+
+        # damaged or swapped on the way: refused, nothing left behind
+        (tmp_path / "dl" / "Take-Cutter-Setup-9.0.0.exe").unlink()
+        feed(fake[:-1] + b"X")
+        pg.locator("#update-bar").get_by_role("button", name="Update now").click()
+        expect(pg.locator("#ov-msg")).to_have_text("The update didn't work", timeout=60_000)
+        expect(pg.locator("#ov-text")).to_contain_text("doesn't match")
+        snap(pg, "14-update-refused")
+        assert not list((tmp_path / "dl").iterdir())
+        pg.locator("#ov-buttons").get_by_role("button", name="Close").click()
+
+        # already the newest
+        monkeypatch.setattr(update, "__version__", "9.0.0")
+        pg.get_by_role("button", name="Check for updates").click()
+        expect(pg.locator("#ov-msg")).to_have_text("You're up to date")
+    finally:
+        pg.close()
+        srv.shutdown()

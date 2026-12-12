@@ -13,6 +13,13 @@
   <button id="export" class="primary" hidden>Export finished video</button>
 </header>
 
+<div id="update-bar" class="update-bar" hidden>
+  <span id="update-text">A new version of Take Cutter is ready.</span>
+  <button id="update-now" class="primary">Update now</button>
+  <button id="update-news" class="ghost">What's new</button>
+  <button id="update-later" class="ghost">Later</button>
+</div>
+
 <main>
   <!-- 1. choose a video -->
   <section id="start" class="screen">
@@ -27,6 +34,7 @@
       <p class="hint">Paste what you meant to say, or just the names you'll mention (players, places, brands). The app then hears those names correctly and matches your lines better. You don't need this.</p>
       <textarea id="script" rows="8" placeholder="Paste your script here…"></textarea>
     </details>
+    <div class="about"><span id="version">Take Cutter</span> · <button id="check-update" class="link">Check for updates</button></div>
   </section>
 
   <!-- 2. listening -->

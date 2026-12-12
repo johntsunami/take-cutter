@@ -1204,6 +1204,63 @@ $("export").onclick = () => {
     captions: state.cap, fixes: state.fixes, upright: state.upright });
 };
 
+// ---------- updates ----------
+const MB = (n) => `${Math.round(n / 1e6)} MB`;
+function offerUpdate(info) {
+  $("update-text").textContent = `Take Cutter ${info.latest} is ready (you have ${info.current}).`;
+  $("update-bar").hidden = false;
+}
+function startUpdate() {
+  const go = async () => {
+    stopPlaying();
+    dialog("Getting the update…", "", [["Cancel", () => api().cancel_update()]], 0);
+    if (!(await api().update_now())) dialog("Please wait", "Take Cutter is busy right now. Try again when it has finished.", [["Close", closeDialog, true]]);
+  };
+  if (state.data) {
+    dialog("Update now?", "Take Cutter will close, update, and open again by itself in about a minute.\n\n" +
+      "The video you're editing isn't kept, so export it first if you need it.",
+      [["Not now", closeDialog], ["Update now", go, true]]);
+  } else go();
+}
+async function checkForUpdate() {
+  const btn = $("check-update");
+  btn.disabled = true; btn.textContent = "Checking…";
+  const info = await api().check_update();
+  btn.disabled = false; btn.textContent = "Check for updates";
+  if (info.error) return dialog("Couldn't check", "Take Cutter couldn't reach GitHub. Check your internet and try again.", [["Close", closeDialog, true]]);
+  if (!info.newer) return dialog("You're up to date", `You have the newest version (${info.current}).`, [["Close", closeDialog, true]]);
+  offerUpdate(info);
+  dialog(`Take Cutter ${info.latest} is ready`, `You have ${info.current}. The update is about ${MB(info.size)} and installs by itself.`,
+    [["Later", closeDialog], ["What's new", () => api().open_update_page()], ["Update now", () => { closeDialog(); startUpdate(); }, true]]);
+}
+$("check-update").onclick = checkForUpdate;
+$("update-now").onclick = startUpdate;
+$("update-news").onclick = () => api().open_update_page();
+$("update-later").onclick = () => { $("update-bar").hidden = true; };
+Object.assign(window.TC, {
+  updateReady: offerUpdate,
+  updateProgress(got, size) {
+    dialog("Getting the update…", `${MB(got)} of ${MB(size)}`, [["Cancel", () => api().cancel_update()]], got / size);
+  },
+  updateInstalling() {
+    $("update-bar").hidden = true;
+    dialog("Installing the update…", "Take Cutter will close now and open again by itself in about a minute.", []);
+  },
+  updateDownloaded(path) {  // only the developer copy ends here
+    dialog("Update downloaded and checked", `This copy runs from the code, so it can't replace itself.\n${path}`, [["Close", closeDialog, true]]);
+  },
+  updateCancelled() { closeDialog(); },
+  updateFailed(message) {
+    dialog("The update didn't work", message, [["Download it myself", () => api().open_update_page()], ["Close", closeDialog, true]]);
+  },
+});
+async function showVersion() {
+  const { version } = await api().about();
+  $("version").textContent = `Take Cutter ${version}`;
+}
+if (window.pywebview && window.pywebview.api && window.pywebview.api.about) showVersion();
+else window.addEventListener("pywebviewready", showVersion, { once: true });
+
 // highlight the drop area while a file is dragged over the window (Python handles the actual drop)
 let dragDepth = 0;
 document.addEventListener("dragenter", () => { dragDepth++; $("drop").classList.add("over"); });
@@ -1219,6 +1276,7 @@ if (new URLSearchParams(location.search).has("test")) {
   const call = (name) => async (...args) =>
     (await fetch(`api/${name}`, { method: "POST", body: JSON.stringify(args) })).json();
   window.pywebview = { api: new Proxy({}, { get: (_, name) => call(name) }) };
+  showVersion();
   setInterval(async () => {
     for (const [fn, args] of await (await fetch("events")).json()) TC[fn](...args);
   }, 150);

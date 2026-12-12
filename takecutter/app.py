@@ -16,7 +16,7 @@ import webview
 from webview.dom import DOMEventHandler
 
 from . import export as exporter
-from . import captions, looks
+from . import __version__, captions, looks, update
 from .media import app_root, make_preview, probe, write_preview_wav
 from .project import Project
 
@@ -34,6 +34,8 @@ class State:
     preview: Path | None = None        # small copy for the window, if the original won't play there
     preview_started = False
     busy = False
+    update_info: dict | None = None    # the newer version GitHub offered, if any
+    update_stop = threading.Event()
 
 
 state = State()
@@ -235,6 +237,55 @@ class Api:
     def open_file(self, path: str):
         os.startfile(os.path.normpath(path))  # noqa: S606 - opens the user's own exported video
 
+    # ---- updates ----
+    def about(self):
+        return {"version": __version__}
+
+    def check_update(self):
+        """Ask GitHub for the newest version (only the version list is fetched)."""
+        try:
+            info = update.check()
+        except Exception:  # noqa: BLE001 - no internet, GitHub busy, ...
+            return {"current": __version__, "error": True}
+        state.update_info = info if info.get("newer") else None
+        return {k: info.get(k) for k in ("current", "latest", "newer", "size")}
+
+    def update_now(self):
+        info = state.update_info
+        if not info or state.busy:
+            return False
+        state.busy = True
+        state.update_stop.clear()
+
+        def work():
+            try:
+                path = update.download(info, lambda got, size: js("updateProgress", got, size), state.update_stop)
+                if not update.can_install():  # the developer copy: checked, but it can't replace itself
+                    js("updateDownloaded", str(path))
+                    return
+                js("updateInstalling")
+                update.install(path)
+                threading.Timer(1.5, lambda: window and window.destroy()).start()
+            except update.Cancelled:
+                js("updateCancelled")
+            except Exception as e:  # noqa: BLE001
+                js("updateFailed", str(e) if isinstance(e, RuntimeError) else
+                   "The update couldn't be downloaded. Check your internet and try again.")
+            finally:
+                state.busy = False
+
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
+    def cancel_update(self):
+        state.update_stop.set()
+
+    def open_update_page(self):
+        page = (state.update_info or {}).get("page") or update.RELEASES_PAGE
+        if not page.startswith(update.RELEASES_PAGE):
+            page = update.RELEASES_PAGE
+        os.startfile(page)  # noqa: S606 - this app's own GitHub releases page
+
 
 def set_window_icon(win: webview.Window) -> None:
     """Show the scissors in the window's corner and on the taskbar (the packaged app gets it anyway)."""
@@ -302,6 +353,14 @@ def on_loaded(win: webview.Window):
             js("error", "That didn't look like a video file. Try the Choose a video button instead.")
 
     set_window_icon(win)
+
+    def look_for_update():  # quietly, once per start; nothing happens unless you click Update
+        update.tidy()
+        found = Api().check_update()
+        if found.get("newer"):
+            js("updateReady", found)
+
+    threading.Thread(target=look_for_update, daemon=True).start()
     doc = win.dom.document
     doc.events.dragenter += DOMEventHandler(lambda e: None, True, True)
     doc.events.dragover += DOMEventHandler(lambda e: None, True, True, debounce=500)

@@ -37,3 +37,11 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Take Cutter.exe"; Tasks: desk
 
 [Run]
 Filename: "{app}\Take Cutter.exe"; Description: "Open Take Cutter now"; Flags: nowait postinstall skipifsilent
+; after an update started from inside the app (Update button), open it again by itself
+Filename: "{app}\Take Cutter.exe"; Flags: nowait; Check: IsAppUpdate
+
+[Code]
+function IsAppUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
