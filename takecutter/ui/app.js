@@ -4,7 +4,7 @@ const api = () => window.pywebview.api;
 
 const state = {
   data: null, sel: {}, defaults: {}, gap: 0.5, zoom: false, open: new Set(), useAudio: false,
-  plan: { pieces: [], total: 0 }, selected: null, undo: [],
+  plan: { pieces: [], total: 0 }, picked: new Set(), anchor: null, undo: [],
 };
 const ZOOM = 1.08; // matches the export's "slight zoom"
 
@@ -150,10 +150,12 @@ function isDefault(id) {
 function render() {
   const list = $("lines");
   list.innerHTML = "";
-  const selLines = state.selected !== null && state.plan.pieces[state.selected]
-    ? new Set(state.plan.pieces[state.selected].lines) : new Set();
-  state.data.lines.forEach((line, n) => {
+  const selLines = new Set(pickedList().flatMap((i) => state.plan.pieces[i].lines));
+  let n = -1;
+  state.data.lines.forEach((line) => {
     const sel = state.sel[line.id];
+    if (sel.gone) return; // deleted for good
+    n += 1;
     const take = line.takes[sel.take];
     const row = el("li", "row" + (sel.kept ? "" : " removed") + (selLines.has(line.id) ? " picked" : ""));
     row.dataset.line = line.id;
@@ -190,6 +192,12 @@ function render() {
     const keep = el("button", "", sel.kept ? "Remove" : "Bring back");
     keep.onclick = () => { sel.kept = !sel.kept; changed(); };
     actions.appendChild(keep);
+    if (!sel.kept) {
+      const bin = el("button", "small danger forever", "Delete for good");
+      bin.title = "Take this line off the list. Your original video is not changed.";
+      bin.onclick = () => deleteForGood(line.id);
+      actions.appendChild(bin);
+    }
     main.appendChild(actions);
     row.appendChild(main);
 
@@ -217,6 +225,8 @@ function render() {
 }
 
 // ---------- the clip timeline ----------
+// state.picked holds the chosen clips (by number). Click = choose one, Ctrl+click = add/remove,
+// Shift+click = a range, drag across the track = everything the box touches.
 function lineText(id) {
   const line = state.data.lines[id];
   return line.takes[state.sel[id].take].text;
@@ -226,6 +236,7 @@ function clipSegs(from = 0, to = state.plan.pieces.length) {
     start: p.start, end: p.end, zoom: state.zoom && (from + k) % 2 === 1, clip: from + k,
   }));
 }
+function pickedList() { return [...state.picked].filter((i) => i < state.plan.pieces.length).sort((a, b) => a - b); }
 function renderTimeline() {
   const track = $("track");
   track.querySelectorAll(".clip").forEach((c) => c.remove());
@@ -233,13 +244,14 @@ function renderTimeline() {
   const usable = Math.max(300, track.clientWidth - 16 - pieces.length * 6);
   const pxPerSec = Math.min(140, Math.max(28, usable / Math.max(1, state.plan.total)));
   pieces.forEach((p, i) => {
-    const c = el("div", "clip" + (i === state.selected ? " selected" : "") + (state.zoom && i % 2 ? " zoomed" : ""));
+    const c = el("div", "clip" + (state.picked.has(i) ? " selected" : "") + (state.zoom && i % 2 ? " zoomed" : ""));
+    c.dataset.clip = i;
     c.style.width = `${Math.max(64, (p.end - p.start) * pxPerSec)}px`;
     c.title = p.lines.map(lineText).join(" ");
     c.appendChild(el("div", "clip-num", `${i + 1}`));
     c.appendChild(el("div", "clip-text", p.lines.map(lineText).join(" ")));
     c.appendChild(el("div", "clip-len", `${(p.end - p.start).toFixed(1)} s`));
-    c.onclick = () => selectClip(i);
+    c.onclick = (e) => { if (!lasso.justDid) selectClip(i, e); };
     c.ondblclick = () => playSegments(clipSegs(i, i + 1), $("clip-play"), (k, into) => followPlayhead(i, into));
     c.oncontextmenu = (e) => { e.preventDefault(); openMenu(i, e.clientX, e.clientY); };
     track.appendChild(c);
@@ -248,22 +260,86 @@ function renderTimeline() {
   $("undo").disabled = !state.undo.length;
   $("undo").textContent = state.undo.length > 1 ? `↶ Undo delete (${state.undo.length})` : "↶ Undo delete";
   $("play-all").disabled = !pieces.length;
-  const has = state.selected !== null && pieces[state.selected];
-  $("clip-tools").hidden = !has;
-  $("tl-hint").hidden = !!has;
-  if (has) {
-    const p = pieces[state.selected];
-    $("clip-name").textContent = `Clip ${state.selected + 1} · ${(p.end - p.start).toFixed(1)} s`;
+  const picked = pickedList();
+  $("clip-tools").hidden = !picked.length;
+  $("tl-hint").hidden = !!picked.length;
+  if (picked.length) {
+    const secs = picked.reduce((s, i) => s + pieces[i].end - pieces[i].start, 0);
+    $("clip-name").textContent = picked.length === 1
+      ? `Clip ${picked[0] + 1} · ${secs.toFixed(1)} s` : `${picked.length} clips chosen · ${secs.toFixed(1)} s`;
+    $("clip-delete").textContent = picked.length === 1 ? "Delete this clip" : `Delete ${picked.length} clips`;
+    $("clip-play").textContent = picked.length === 1 ? "▶ Play this clip" : "▶ Play these";
   }
 }
-function selectClip(i) {
+function afterPick() {
   stopPlaying();
-  state.selected = state.selected === i ? null : i;
   renderTimeline();
   render();
   const row = document.querySelector(".row.picked");
   if (row) row.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
+function selectClip(i, e = {}) {
+  if (e.ctrlKey || e.metaKey) {
+    state.picked.has(i) ? state.picked.delete(i) : state.picked.add(i);
+    state.anchor = i;
+  } else if (e.shiftKey && state.anchor !== null) {
+    const [a, b] = [Math.min(state.anchor, i), Math.max(state.anchor, i)];
+    state.picked = new Set(Array.from({ length: b - a + 1 }, (_, k) => a + k));
+  } else {
+    const only = state.picked.size === 1 && state.picked.has(i);
+    state.picked = only ? new Set() : new Set([i]);
+    state.anchor = only ? null : i;
+  }
+  afterPick();
+}
+function clearPicked() { state.picked = new Set(); state.anchor = null; afterPick(); }
+
+// drag a box across the track to choose several clips at once
+const lasso = { on: false, x0: 0, y0: 0, base: null, justDid: false };
+$("track").addEventListener("mousedown", (e) => {
+  if (e.button !== 0) return;
+  const r = $("track").getBoundingClientRect();
+  Object.assign(lasso, { on: false, down: true, x0: e.clientX - r.left + $("track").scrollLeft, y0: e.clientY - r.top,
+    base: (e.ctrlKey || e.metaKey) ? new Set(state.picked) : new Set(), justDid: false });
+});
+document.addEventListener("mousemove", (e) => {
+  if (!lasso.down) return;
+  const track = $("track"), r = track.getBoundingClientRect();
+  const x = e.clientX - r.left + track.scrollLeft, y = e.clientY - r.top;
+  if (!lasso.on && Math.hypot(x - lasso.x0, y - lasso.y0) < 6) return;
+  lasso.on = true;
+  const left = Math.min(x, lasso.x0), right = Math.max(x, lasso.x0);
+  const top = Math.min(y, lasso.y0), bottom = Math.max(y, lasso.y0);
+  Object.assign($("lasso").style, { left: `${left}px`, width: `${right - left}px`, top: `${top}px`, height: `${bottom - top}px` });
+  $("lasso").hidden = false;
+  const picked = new Set(lasso.base);
+  track.querySelectorAll(".clip").forEach((c) => {
+    const touches = c.offsetLeft < right && c.offsetLeft + c.offsetWidth > left &&
+      c.offsetTop < bottom && c.offsetTop + c.offsetHeight > top;
+    c.classList.toggle("selected", touches || picked.has(+c.dataset.clip));
+    if (touches) picked.add(+c.dataset.clip);
+  });
+  lasso.picked = picked;
+  if (e.clientX > r.right - 30) track.scrollLeft += 12;
+  if (e.clientX < r.left + 30) track.scrollLeft -= 12;
+});
+document.addEventListener("mouseup", () => {
+  if (!lasso.down) return;
+  lasso.down = false;
+  $("lasso").hidden = true;
+  if (!lasso.on) return;
+  lasso.on = false;
+  lasso.justDid = true; // the click that follows the drag is not a click on a clip
+  setTimeout(() => { lasso.justDid = false; }, 0);
+  state.picked = lasso.picked || new Set();
+  state.anchor = pickedList()[0] ?? null;
+  afterPick();
+});
+// a click on the empty part of the track chooses nothing
+$("track").addEventListener("click", (e) => {
+  if (e.target === $("track") && !lasso.justDid && state.picked.size) clearPicked();
+});
+
 let toastTimer = null;
 function toast(text) {
   $("toast-text").textContent = text;
@@ -271,32 +347,50 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { $("toast").hidden = true; }, 10000);
 }
-function deleteClip() {
-  if (state.selected === null) return;
-  const p = state.plan.pieces[state.selected];
-  if (!p) return;
+// Every delete (clips, or a line deleted for good) is one undo step holding the lines as they were.
+function remember(clips, ids) {
+  state.undo.push({ clips, lines: ids.map((id) => ({ id, ...state.sel[id] })) });
+}
+function deleteClips() {
+  const picked = pickedList();
+  if (!picked.length) return;
   stopPlaying();
-  state.undo.push({ clip: state.selected, lines: p.lines.map((id) => ({ id, ...state.sel[id] })) });
-  for (const id of p.lines) state.sel[id].kept = false;
-  toast(`Clip ${state.selected + 1} deleted. The clips either side are joined up.`);
-  // keep a clip chosen, so you can keep deleting with the Delete key
-  if (state.selected >= state.plan.pieces.length - 1) state.selected = state.plan.pieces.length - 2;
-  if (state.selected < 0) state.selected = null;
+  const ids = picked.flatMap((i) => state.plan.pieces[i].lines);
+  remember(picked, ids);
+  for (const id of ids) state.sel[id].kept = false;
+  toast(picked.length === 1 ? `Clip ${picked[0] + 1} deleted. The clips either side are joined up.`
+    : `${picked.length} clips deleted. The clips either side are joined up.`);
+  // keep one clip chosen (the one that moved into the gap), so you can keep deleting with the Delete key
+  const left = state.plan.pieces.length - picked.length;
+  const next = Math.min(picked[0], left - 1);
+  state.picked = next >= 0 ? new Set([next]) : new Set();
+  state.anchor = next >= 0 ? next : null;
+  changed();
+}
+function deleteForGood(id) {
+  stopPlaying();
+  remember([], [id]);
+  Object.assign(state.sel[id], { kept: false, gone: true });
+  toast("Line deleted for good.");
   changed();
 }
 function undoDelete() {
   const last = state.undo.pop();
   if (!last) return;
-  for (const s of last.lines) state.sel[s.id] = { kept: s.kept, take: s.take };
-  state.selected = last.clip;
+  for (const s of last.lines) { const { id, ...rest } = s; state.sel[id] = { ...rest }; }
+  state.picked = new Set(last.clips);
+  state.anchor = last.clips[0] ?? null;
   $("toast").hidden = true;
   changed();
 }
 function openMenu(i, x, y) {
   stopPlaying();
-  state.selected = i;
+  if (!state.picked.has(i)) { state.picked = new Set([i]); state.anchor = i; }
   renderTimeline();
   render();
+  const n = state.picked.size;
+  $("ctx-play").textContent = n === 1 ? "▶ Play this clip" : `▶ Play these ${n} clips`;
+  $("ctx-delete").textContent = n === 1 ? "✕ Delete this clip" : `✕ Delete ${n} clips`;
   const m = $("ctx");
   $("ctx-undo").disabled = !state.undo.length;
   m.hidden = false;
@@ -310,7 +404,7 @@ $("ctx").onclick = (e) => {
   closeMenu();
   if (act === "play") $("clip-play").click();
   if (act === "from") $("clip-from").click();
-  if (act === "delete") deleteClip();
+  if (act === "delete") deleteClips();
   if (act === "undo") undoDelete();
 };
 document.addEventListener("mousedown", (e) => { if (!$("ctx").contains(e.target)) closeMenu(); });
@@ -334,10 +428,20 @@ function followPlayhead(i, into = 0) {
     track.scrollLeft = c.offsetLeft - 40;
   }
 }
+// smaller / bigger timeline, remembered for next time
+function setTimelineSmall(small) {
+  document.querySelector(".timeline").classList.toggle("small", small);
+  $("tl-size").textContent = small ? "▴ Bigger" : "▾ Smaller";
+  $("tl-size").title = small ? "Make the timeline bigger again" : "Make the timeline smaller, to see more above it";
+  try { localStorage.setItem("tc-timeline-small", small ? "1" : ""); } catch (e) { /* not important */ }
+  if (state.data) renderTimeline();
+}
+$("tl-size").onclick = () => setTimelineSmall(!document.querySelector(".timeline").classList.contains("small"));
+try { setTimelineSmall(localStorage.getItem("tc-timeline-small") === "1"); } catch (e) { /* not important */ }
 async function refreshPlan() {
   clearTimeout(planTimer);
   state.plan = await api().plan(state.sel, state.gap);
-  if (state.selected !== null && state.selected >= state.plan.pieces.length) state.selected = null;
+  state.picked = new Set(pickedList());
   return state.plan;
 }
 
@@ -351,7 +455,7 @@ function changed() {
 }
 async function updateSummary() {
   const plan = await refreshPlan();
-  const lines = state.data.lines;
+  const lines = state.data.lines.filter((l) => !state.sel[l.id].gone);
   const kept = lines.filter((l) => state.sel[l.id].kept).length;
   const check = lines.filter((l) => l.unsure.length && isDefault(l.id)).length;
   $("summary").innerHTML = "";
@@ -386,7 +490,7 @@ window.TC = {
   },
   loaded(data) {
     state.data = data;
-    state.sel = {}; state.defaults = {}; state.open = new Set(); state.selected = null; state.undo = [];
+    state.sel = {}; state.defaults = {}; state.open = new Set(); state.picked = new Set(); state.anchor = null; state.undo = [];
     for (const l of data.lines) {
       state.sel[l.id] = { kept: true, take: l.chosen };
       state.defaults[l.id] = { kept: true, take: l.chosen };
@@ -471,7 +575,8 @@ $("hear-gap").onclick = async () => {
   const pieces = (await refreshPlan()).pieces;
   renderTimeline();
   if (pieces.length < 2) return;
-  const i = state.selected !== null ? Math.min(state.selected, pieces.length - 2) : 0;
+  const first = pickedList()[0];
+  const i = first !== undefined ? Math.min(first, pieces.length - 2) : 0;
   const a = pieces[i], b = pieces[i + 1];
   const from = Math.max(a.start, a.end - HEAR);
   playSegments([
@@ -488,22 +593,32 @@ $("play-all").onclick = () => {
 };
 $("clip-play").onclick = () => {
   if (play.btn === $("clip-play")) return stopPlaying();
-  const i = state.selected;
-  playSegments(clipSegs(i, i + 1), $("clip-play"), (k, into) => followPlayhead(i, into));
+  const picked = pickedList();
+  if (!picked.length) return;
+  const segs = picked.map((i) => clipSegs(i, i + 1)[0]);
+  playSegments(segs, $("clip-play"), (k, into) => followPlayhead(picked[k], into));
 };
 $("clip-from").onclick = () => {
   if (play.btn === $("clip-from")) return stopPlaying();
-  const i = state.selected;
+  const i = pickedList()[0];
+  if (i === undefined) return;
   playSegments(clipSegs(i), $("clip-from"), (k, into) => followPlayhead(i + k, into));
 };
-$("clip-delete").onclick = deleteClip;
+$("clip-delete").onclick = deleteClips;
+$("clip-clear").onclick = clearPicked;
 $("undo").onclick = undoDelete;
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") closeMenu();
+  if (e.key === "Escape") { const open = !$("ctx").hidden; closeMenu(); if (!open && state.picked.size && !$("review").hidden) clearPicked(); }
   if ($("review").hidden || !$("overlay").hidden) return;
   const typing = ["INPUT", "TEXTAREA"].includes(e.target.tagName) && e.target.type !== "range" && e.target.type !== "radio";
   if (typing) return;
-  if ((e.key === "Delete" || e.key === "Backspace") && state.selected !== null) { e.preventDefault(); deleteClip(); }
+  if ((e.key === "Delete" || e.key === "Backspace") && state.picked.size) { e.preventDefault(); deleteClips(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+    e.preventDefault();
+    state.picked = new Set(state.plan.pieces.map((_, i) => i));
+    state.anchor = 0;
+    afterPick();
+  }
   if (e.key === " " && e.target.tagName !== "BUTTON") { e.preventDefault(); $("play-all").click(); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undoDelete(); }
 });

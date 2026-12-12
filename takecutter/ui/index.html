@@ -84,27 +84,29 @@
       <div class="tl-bar">
         <button id="play-all" class="primary">▶ Play all</button>
         <span id="tl-time" class="tl-time">0:00 / 0:00</span>
-        <span id="tl-hint" class="hint">Each block is one clip of the finished video. The breaks between them are the cuts. Click a clip to choose it, then press Delete. Or right-click a clip.</span>
+        <span id="tl-hint" class="hint">Each block is one clip of the finished video. Click a clip to choose it. To choose several, hold Ctrl while clicking, or drag across them. Then press Delete, or right-click.</span>
         <span id="clip-tools" class="clip-tools" hidden>
           <b id="clip-name"></b>
-          <button id="clip-play">▶ Play this clip</button>
+          <button id="clip-play">▶ Play</button>
           <button id="clip-from">▶ Play from here</button>
-          <button id="clip-delete" class="danger">Delete this clip</button>
+          <button id="clip-delete" class="danger">Delete</button>
+          <button id="clip-clear" class="small">Choose none</button>
         </span>
         <span class="spacer"></span>
         <button id="undo" disabled>↶ Undo delete</button>
+        <button id="tl-size" title="Make the timeline smaller, to see more above it">▾ Smaller</button>
       </div>
-      <div id="track" class="track"><div id="playhead" class="playhead" hidden></div></div>
+      <div id="track" class="track"><div id="playhead" class="playhead" hidden></div><div id="lasso" class="lasso" hidden></div></div>
     </div>
   </section>
 </main>
 
 <!-- right-click menu for a clip -->
 <div id="ctx" class="ctx" hidden>
-  <button data-act="play">▶ Play this clip</button>
+  <button data-act="play" id="ctx-play">▶ Play this clip</button>
   <button data-act="from">▶ Play from here</button>
   <hr>
-  <button data-act="delete" class="danger">✕ Delete this clip</button>
+  <button data-act="delete" id="ctx-delete" class="danger">✕ Delete this clip</button>
   <button data-act="undo" id="ctx-undo">↶ Undo delete</button>
 </div>
 

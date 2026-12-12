@@ -147,6 +147,58 @@ def test_walk_through_the_screen(page):
     expect(clips).to_have_count(4)
     expect(page.locator("#toast")).to_be_hidden()
 
+    # choose several: Ctrl+click adds, Shift+click picks a range, Esc chooses none
+    picked = lambda: page.evaluate("pickedList()")  # noqa: E731
+    clips.nth(0).click()
+    clips.nth(2).click(modifiers=["Control"])
+    assert picked() == [0, 2]
+    expect(page.locator("#clip-name")).to_contain_text("2 clips chosen")
+    clips.nth(3).click(modifiers=["Shift"])
+    assert picked() == [2, 3]
+    page.keyboard.press("Escape")
+    assert picked() == []
+    # drag across clips 2 and 3 to choose both, then delete them in one go - one Undo brings both back
+    b1, b2 = clips.nth(1).bounding_box(), clips.nth(2).bounding_box()
+    page.mouse.move(b1["x"] + 12, b1["y"] + 12)
+    page.mouse.down()
+    page.mouse.move(b2["x"] + 30, b2["y"] + b2["height"] - 12, steps=8)
+    page.mouse.up()
+    assert picked() == [1, 2]
+    snap(page, "5d-chosen")
+    page.get_by_role("button", name="Delete 2 clips").click()
+    expect(clips).to_have_count(2)
+    expect(page.locator("#toast")).to_contain_text("2 clips deleted")
+    expect(page.locator("#summary")).to_contain_text("2 of 4 lines kept")
+    page.get_by_role("button", name="Undo delete").click()
+    expect(clips).to_have_count(4)
+    expect(page.locator("#summary")).to_contain_text("4 of 4 lines kept")
+    assert picked() == [1, 2]
+    # Ctrl+A chooses every clip
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+a")
+    assert picked() == [0, 1, 2, 3]
+    page.keyboard.press("Escape")
+
+    # a removed line can be deleted for good; Undo brings it back
+    rows.nth(3).get_by_role("button", name="Remove").click()
+    rows.nth(3).get_by_role("button", name="Delete for good").click()
+    expect(rows).to_have_count(3)
+    expect(page.locator("#summary")).to_contain_text("3 of 3 lines kept")
+    page.locator("#toast-undo").click()
+    expect(rows).to_have_count(4)
+    expect(rows.nth(3)).to_have_class(re.compile("removed"))
+    rows.nth(3).get_by_role("button", name="Bring back").click()
+    expect(clips).to_have_count(4)
+
+    # the timeline can be made smaller and bigger again, and the choice is remembered
+    tall = page.locator(".timeline").bounding_box()["height"]
+    page.get_by_role("button", name="▾ Smaller").click()
+    assert page.locator(".timeline").bounding_box()["height"] < tall - 30
+    assert page.evaluate("localStorage.getItem('tc-timeline-small')") == "1"
+    snap(page, "5e-small-timeline")
+    page.get_by_role("button", name="▴ Bigger").click()
+    assert abs(page.locator(".timeline").bounding_box()["height"] - tall) < 2
+
     # a longer pause makes the finished video longer
     before = page.locator("#summary").inner_text()
     expect(page.locator("#gap-val")).to_have_text("500 ms")

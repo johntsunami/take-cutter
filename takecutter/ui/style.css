@@ -135,3 +135,13 @@ button.playing { background: var(--accent); color: var(--accent-ink); border-col
 .toast button.primary { padding: 6px 16px; }
 .note { background: var(--warn-bg); color: var(--warn-ink); border-radius: 8px; padding: 8px 12px; font-size: 13px; margin-top: 6px; }
 .timeline button { white-space: nowrap; }
+.lasso { position: absolute; border: 1.5px dashed var(--accent); background: rgba(47,111,94,.12);
+         pointer-events: none; z-index: 3; border-radius: 4px; }
+.track { user-select: none; }
+.timeline.small { padding: 6px 12px; }
+.timeline.small .tl-bar { margin-bottom: 4px; }
+.timeline.small #tl-hint { display: none; }
+.timeline.small .clip { height: 30px; flex-direction: row; align-items: center; gap: 8px; padding: 2px 8px; }
+.timeline.small .clip-text { -webkit-line-clamp: 1; flex: 1; }
+.timeline.small .clip-len { margin: 0; }
+.row .forever { margin-left: 6px; }
