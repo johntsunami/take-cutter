@@ -47,6 +47,8 @@
         <div id="screenbox" class="screenbox">
           <video id="video" class="active" preload="auto"></video>
           <video id="video2" preload="auto"></video>
+          <div id="face-dot" class="face-dot" hidden></div>
+          <div id="aim-tip" class="aim-tip" hidden>Click your face</div>
         </div>
         <audio id="audio" preload="auto"></audio>
         <audio id="audio2" preload="auto"></audio>
@@ -62,10 +64,29 @@
           <span class="hint">1000 ms is one second. "Hear this pause" plays the end of one clip and the start of the next. Short pauses inside a sentence are left alone (a silence over about a second is shortened too), and no pause is made longer than it really was.</span>
         </label>
 
-        <div class="setting">
-          <span>Between clips, the picture jumps a little. How should that look?</span>
-          <label class="radio"><input type="radio" name="jump" value="none" checked> Leave as is</label>
-          <label class="radio"><input type="radio" name="jump" value="zoom"> Slight zoom on every other clip</label>
+        <div class="setting voice">
+          <label class="switch"><input id="voice" type="checkbox"> <span>Make my voice clear and even</span></label>
+          <span class="hint" id="voice-note">Takes out rumble and hiss, evens out loud and soft words, and sets the loudness YouTube and TikTok expect. You'll hear it when you press Play.</span>
+        </div>
+
+        <div class="setting looks">
+          <span>Camera moves</span>
+          <span class="hint">Zoom in on you between cuts, like a pro edit. The zooms aim at your face.</span>
+          <span class="btn-row">
+            <button id="mix" title="Give every clip a camera move, with variety">✨ Mix for me</button>
+            <button id="shuffle" class="small" hidden title="A different mix">🔀 Shuffle</button>
+            <button id="looks-reset" class="small" title="Every clip back to as filmed">Reset all</button>
+          </span>
+          <span id="look-for" class="look-for"></span>
+          <span class="btn-row">
+            <select id="look-pick"></select>
+          </span>
+          <span class="slider-row"><span class="end-label">Zoom</span><input id="look-zoom" type="range" min="100" max="150" step="1" value="100"><b id="look-zoom-val" class="zoom-val">100%</b></span>
+          <span class="btn-row">
+            <button id="aim" class="small" title="Then click your face in the picture">🎯 Aim at my face</button>
+            <button id="aim-auto" class="small" hidden>Use automatic aim</button>
+            <span id="aim-note" class="hint"></span>
+          </span>
         </div>
 
         <div class="summary" id="summary"></div>

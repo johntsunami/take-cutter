@@ -164,3 +164,29 @@ button.playing { background: var(--accent); color: var(--accent-ink); border-col
 .timeline.small .clip-text { -webkit-line-clamp: 1; flex: 1; }
 .timeline.small .clip-len { margin: 0; }
 .row .forever { margin-left: 6px; }
+
+/* camera moves */
+.screenbox { overflow: hidden; }
+.screenbox video { transform-origin: 50% 38%; will-change: transform; }
+.btn-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.look-for { display: block; margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--soft); }
+#look-pick { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: #fff; min-width: 220px; }
+.zoom-val { min-width: 46px; text-align: right; }
+.face-dot { position: absolute; z-index: 3; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%;
+  border: 2px solid #fff; box-shadow: 0 0 0 2px var(--accent), 0 1px 4px rgba(0,0,0,.5); pointer-events: none; }
+.face-dot.you { box-shadow: 0 0 0 2px #e0a100, 0 1px 4px rgba(0,0,0,.5); }
+.screenbox.aiming { cursor: crosshair; outline: 3px solid #e0a100; }
+.screenbox.aiming video { transform: none !important; }
+.aim-tip { position: absolute; z-index: 4; left: 50%; top: 10px; transform: translateX(-50%); background: #e0a100; color: #fff;
+  font-weight: 700; padding: 4px 12px; border-radius: 99px; pointer-events: none; }
+.clip-foot { display: flex; gap: 6px; align-items: center; margin-top: auto; min-width: 0; }
+.clip-foot .clip-len { margin: 0; flex: none; }
+.clip-look { font-size: 10px; color: #7a5a00; background: #fff3cf; border-radius: 6px; padding: 0 5px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.timeline.small .clip-look { display: none; }
+.timeline.small .clip-foot { margin: 0; }
+.clip-text { flex-shrink: 0; }
+
+/* clear voice switch */
+.switch { display: flex; gap: 10px; align-items: center; font-weight: 600; cursor: pointer; }
+.switch input { width: 20px; height: 20px; accent-color: var(--accent); }

@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-from . import looks
+from . import looks, voice
 from .media import NO_WINDOW, tool
 _running: dict = {}  # the export in progress, so quitting the app can stop it cleanly
 
@@ -48,7 +48,7 @@ def video_settings(info: dict) -> list[str]:
     return out + ["-fps_mode", "passthrough"]
 
 
-def filter_graph(pieces: list[dict], info: dict) -> str:
+def filter_graph(pieces: list[dict], info: dict, audio_tail: str | None = None) -> str:
     n = len(pieces)
     w, h = info["width"] // 2 * 2, info["height"] // 2 * 2
     sar = info["sar"].replace(":", "/")
@@ -63,22 +63,33 @@ def filter_graph(pieces: list[dict], info: dict) -> str:
             v += f",scale={w}:{h},setsar={sar}"
         parts.append(v + f"[vo{i}]")
         parts.append(f"[a{i}]atrim=start={p['start']:.4f}:end={p['end']:.4f},asetpts=PTS-STARTPTS[ao{i}]")
-    parts.append("".join(f"[vo{i}][ao{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[outv][outa]")
+    if audio_tail:  # e.g. the clear-voice filters, on the joined-up sound
+        parts.append("".join(f"[vo{i}][ao{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[outv][joined]")
+        parts.append(f"[joined]{audio_tail}[outa]")
+    else:
+        parts.append("".join(f"[vo{i}][ao{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[outv][outa]")
     return ";\n".join(parts)
 
 
 def export(source: str | Path, pieces: list[dict], info: dict,
-           progress: Callable[[float], None] | None = None, target: Path | None = None) -> Path:
+           progress: Callable[[float], None] | None = None, target: Path | None = None,
+           clear_voice: bool = False) -> Path:
     source = Path(source)
     if not pieces:
         raise RuntimeError("Nothing is kept, so there is nothing to export.")
-    target = target or output_path(source)
+    target = Path(target) if target else output_path(source)
     if target.resolve() == source.resolve():
         raise RuntimeError("Refusing to write over the original video.")
     total = sum(p["end"] - p["start"] for p in pieces)
     with tempfile.TemporaryDirectory() as tmp:
+        tail = None
+        if clear_voice:
+            if progress:
+                progress(0.0)
+            measured = voice.measure(source, pieces, info, Path(tmp))
+            tail = voice.chain(measured, int(info.get("sample_rate") or 48000))
         script = Path(tmp) / "pieces.txt"
-        script.write_text(filter_graph(pieces, info), encoding="utf-8")
+        script.write_text(filter_graph(pieces, info, tail), encoding="utf-8")
         cmd = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-nostats",
                "-i", str(source), "-/filter_complex", str(script),
                "-map", "[outv]", "-map", "[outa]",

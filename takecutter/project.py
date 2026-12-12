@@ -6,7 +6,7 @@ from typing import Callable
 
 import threading
 
-from . import cuts, export, face, looks, media, takes, transcribe
+from . import cuts, export, face, looks, media, takes, transcribe, voice
 
 Progress = Callable[[str, float], None]
 
@@ -113,4 +113,13 @@ class Project:
             keys = [p["key"] for p in self.pieces(selection, gap, options.get("edits"))]
             clip_looks = {k: {"look": "slight"} for k in keys[1::2]}
         pieces = self.pieces(selection, gap, options.get("edits"), clip_looks)
-        return export.export(self.path, pieces, self.info, progress, target)
+        return export.export(self.path, pieces, self.info, progress, target,
+                             clear_voice=bool(options.get("voice")))
+
+    def voice_gain(self, selection: dict, gap: float, options: dict | None = None) -> float:
+        """For the preview of 'clear, even voice': how many dB louder to play it."""
+        import tempfile
+        options = options or {}
+        pieces = self.pieces(selection, gap, options.get("edits"))
+        with tempfile.TemporaryDirectory() as tmp:
+            return voice.preview_gain(self.path, pieces, self.info, tmp)

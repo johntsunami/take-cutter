@@ -2,6 +2,7 @@
 
 Pictures of each step are saved in out/screens/ for the README and for a human to look at.
 """
+import json
 import re
 import sys
 from pathlib import Path
@@ -278,14 +279,91 @@ def test_walk_through_the_screen(page):
     expect(page.locator("#gap-note")).to_have_text("(200% of the pause in the first version)")
     expect(page.locator("#summary")).not_to_have_text(before)
 
-    # export with the slight zoom
-    page.get_by_label("Slight zoom on every other clip").check()
+    # ---- camera moves ----
+    # the test picture has no face: Mix leaves everything as filmed and says why
+    page.keyboard.press("Escape")
+    page.locator("#mix").click()
+    expect(page.locator("#toast-text")).to_contain_text("wasn't found")
+    assert page.evaluate("state.plan.pieces.every(p => p.look.name === 'none')")
+    # aim every clip at a spot (no clips chosen = all clips), then mix
+    page.locator("#aim").click()
+    sb = page.locator("#screenbox").bounding_box()
+    page.mouse.click(sb["x"] + sb["width"] * 0.5, sb["y"] + sb["height"] * 0.4)
+    page.wait_for_function("state.plan.pieces.every(p => p.face.how === 'you')")
+    page.locator("#mix").click()
+    expect(page.locator("#shuffle")).to_be_visible()
+    page.wait_for_function("state.plan.pieces.some(p => p.look.name !== 'none')")
+    looks_now = page.evaluate("state.plan.pieces.map(p => p.look.name)")
+    assert looks_now[0] == "none" and all(a != b for a, b in zip(looks_now, looks_now[1:]))
+    assert page.locator(".clip-look").count() == sum(n != "none" for n in looks_now)
+    snap(page, "8a-mixed-looks")
+    # the preview zooms exactly as the export will, while playing
+    zoomed = next(i for i, n in enumerate(looks_now) if n != "none")
+    page.evaluate(f"seekTo(offsets()[{zoomed}] + 0.3)")
+    page.locator("#play-all").click()
+    page.wait_for_timeout(500)
+    got = page.evaluate("""() => {
+      const m = players().find(x => x.classList.contains('active'));
+      const at = locate(state.head), p = state.plan.pieces[at.i];
+      return { i: at.i, css: m.style.transform, origin: m.style.transformOrigin,
+               want: zoomAt(p.look, m.currentTime - p.start), look: p.look };
+    }""")
+    page.locator("#play-all").click()
+    if got["look"]["name"] != "none":
+        z = float(got["css"].split("(")[1].rstrip(")"))
+        assert abs(z - got["want"]) < 0.02
+        assert got["origin"].startswith(f"{got['look']['ax'] * 100:.0f}") or got["origin"].startswith(f"{got['look']['ax'] * 100}")
+    snap(page, "8b-zoomed-preview")
+    page.locator("#shuffle").click()
+    page.wait_for_function("old => JSON.stringify(state.plan.pieces.map(p => p.look.name)) !== old",
+                           arg=json.dumps(looks_now, separators=(",", ":")))
+    # one clip: choose a look from the list, then your own zoom
+    clips.nth(1).click()
+    expect(page.locator("#look-for")).to_have_text("Clip 2:")
+    page.locator("#look-pick").select_option("close")
+    page.wait_for_function("state.plan.pieces[1].look.name === 'close'")
+    assert page.evaluate("state.plan.pieces[1].look.z1") == 1.18
+    page.locator("#look-zoom").evaluate("e => { e.value = 130; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }")
+    page.wait_for_function("state.plan.pieces[1].look.z1 === 1.3")
+    expect(clips.nth(1).locator(".clip-look")).to_have_text("🔍 Zoom 130%")
+    # aim: click a spot in the picture
+    expect(page.locator("#face-dot")).to_be_visible()
+    page.locator("#aim").click()
+    box = page.locator("#screenbox").bounding_box()
+    page.mouse.click(box["x"] + box["width"] * 0.25, box["y"] + box["height"] * 0.3)
+    page.wait_for_function("Math.abs(state.plan.pieces[1].face.x - 0.25) < 0.01")
+    face = page.evaluate("state.plan.pieces[1].face")
+    assert abs(face["x"] - 0.25) < 0.01 and abs(face["y"] - 0.3) < 0.01
+    assert abs(page.evaluate("state.plan.pieces[1].look.ax") - 0.25) < 0.01
+    snap(page, "8c-aimed")
+    page.locator("#aim-auto").click()
+    page.wait_for_function("state.plan.pieces[1].face.how !== 'you'")
+    page.keyboard.press("Control+z")
+    page.wait_for_function("state.plan.pieces[1].face.how === 'you'")
+    # reset all, then export with a mix
+    page.locator("#looks-reset").click()
+    page.wait_for_function("state.plan.pieces.every(p => p.look.name === 'none')")
+    page.locator("#mix").click()
+    page.wait_for_function("state.plan.pieces.some(p => p.look.name !== 'none')")
+    # ---- clear, even voice: heard in the preview, and in the export ----
+    page.get_by_label("Make my voice clear and even").check()
+    expect(page.locator("#voice-note")).to_contain_text("On:", timeout=60_000)
+    gain = page.evaluate("state.voiceGain")
+    assert page.evaluate("sound.wet.gain.value") == 1 and page.evaluate("sound.dry.gain.value") == 0
+    assert abs(page.evaluate("sound.level.gain.value") - 2 * 10 ** (gain / 20)) < 1e-3
+    snap(page, "9-clear-voice")
+
     page.get_by_role("button", name="Export finished video").click()
     expect(page.get_by_text("Done!")).to_be_visible(timeout=120_000)
     snap(page, "6-done")
     out = page.video_path.with_name("My recording - cut.mp4")
     assert out.exists()
     assert media.probe(out)["duration"] > 10
+    from test_voice import loudness
+    i, peak = loudness(out)
+    # the robot test voice has unnaturally sharp peaks, so loudnorm stops a little short (a real
+    # recording lands within 0.1 dB: checked on a 5-minute iPhone video, -13.9 LUFS)
+    assert abs(i + 14) <= 1.75 and peak <= -0.5, (i, peak)
 
 
 def test_iphone_video_gets_a_preview_picture(page, tmp_path):

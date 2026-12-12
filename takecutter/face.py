@@ -95,7 +95,7 @@ def point(found: list, start: float, end: float) -> tuple[float, float] | None:
     near = [(x, y) for t, x, y, _ in found if start - EVERY <= t <= end + EVERY]
     if not near:  # use the closest look in time, if it's not too far away
         close = sorted(found, key=lambda f: min(abs(f[0] - start), abs(f[0] - end)))
-        if close and min(abs(close[0][0] - start), abs(close[0][0] - end)) <= 10:
+        if close and min(abs(close[0][0] - start), abs(close[0][0] - end)) <= 2.5:
             near = [(close[0][1], close[0][2])]
     if not near:
         return None

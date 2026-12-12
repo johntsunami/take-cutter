@@ -16,6 +16,7 @@ import webview
 from webview.dom import DOMEventHandler
 
 from . import export as exporter
+from . import looks
 from .media import app_root, make_preview, probe, write_preview_wav
 from .project import Project
 
@@ -181,6 +182,18 @@ class Api:
         options = options or {}
         pieces = state.project.pieces(selection, float(gap), options.get("edits"), options.get("looks"))
         return {"pieces": pieces, "total": sum(p["end"] - p["start"] for p in pieces)}
+
+    def voice_gain(self, selection: dict, gap: float, options: dict | None = None):
+        try:
+            return {"gain": state.project.voice_gain(selection, float(gap), options)}
+        except Exception as err:  # noqa: BLE001
+            return {"error": friendly(err)}
+
+    def looks(self):
+        return looks.labels()
+
+    def mix_looks(self, durations: list, seed: int = 0, faces: list | None = None):
+        return looks.mix([float(d) for d in durations], int(seed), [bool(f) for f in faces] if faces else None)
 
     def take_range(self, line: int, take: int, gap: float):
         return state.project.take_range(int(line), int(take), float(gap))

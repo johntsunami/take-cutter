@@ -42,8 +42,10 @@ To remove it later: **Settings → Apps → Installed apps → Take Cutter → U
    - Made a mistake? Click **Undo** (or press Ctrl+Z).
 5. **Choose the pause between sentences** with the slider, and press **▶ Hear this pause** to try it. Short pauses in the middle of a sentence are left alone; a silence longer than about a second is shortened too.
 6. **Fine-tune on the timeline at the bottom.** Drag a clip's left or right edge to trim dead space. The red line shows where you are: click the strip above the clips (or drag the red line) to move it, press **▶ Play** / **⏸ Pause** to watch from there, and press **✂ Split here** (or **S**) to cut a clip in two, so you can delete one part. Ctrl+click or drag a box to choose several clips. Everything can be undone (Ctrl+Z).
-7. **Want the video bigger?** Press **⤢ Bigger** on the picture, or drag the thin line between the video and your lines.
-8. **Click Export finished video** (top right). When it's done, click **Show in folder**.
+7. **Camera moves (optional).** Press **✨ Mix for me** and every clip gets a zoom or a slow push-in aimed at your face, with variety, like a pro edit (**🔀 Shuffle** for a different mix). Or choose clips on the timeline and pick a look, or set your own zoom with the slider. **🎯 Aim at my face** lets you click where the zooms should aim if the app guessed wrong. **Reset all** puts everything back as filmed.
+8. **Make my voice clear and even (optional).** Takes out rumble and hiss, evens out loud and soft words, and sets the loudness YouTube and TikTok expect (−14 LUFS). You hear it in the preview straight away.
+9. **Want the video bigger?** Press **⤢ Bigger** on the picture, or drag the thin line between the video and your lines.
+10. **Click Export finished video** (top right). When it's done, click **Show in folder**.
 
 ![Right-click a clip to play or delete it](docs/5b-right-click.png)
 

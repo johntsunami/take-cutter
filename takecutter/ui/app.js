@@ -3,11 +3,25 @@ const $ = (id) => document.getElementById(id);
 const api = () => window.pywebview.api;
 
 const state = {
-  data: null, sel: {}, defaults: {}, gap: 0.5, zoom: false, open: new Set(), useAudio: false,
+  data: null, sel: {}, defaults: {}, gap: 0.5, open: new Set(), useAudio: false,
+  looks: {}, mixSeed: 0, aiming: false, voice: false,
   plan: { pieces: [], total: 0 }, picked: new Set(), anchor: null, undo: [],
   edits: { removed: [], splits: [] }, head: 0, pxPerSec: 40,
 };
-const ZOOM = 1.08; // matches the export's "slight zoom"
+// How far zoomed in, t seconds into a clip. The same sums as looks.zoom_at() in Python, which the
+// export uses, so the preview shows exactly what you'll get.
+function zoomAt(look, t) {
+  if (!look || look.z0 === look.z1 || look.ramp <= 0) return look ? look.z1 : 1;
+  const u = Math.min(1, Math.max(0, t / look.ramp));
+  const e = look.ease === "inout" ? u * u * (3 - 2 * u) : look.ease === "out" ? 1 - (1 - u) ** 2 : u;
+  return look.z0 + (look.z1 - look.z0) * e;
+}
+function frame(m, seg, t) {
+  const look = seg && seg.look;
+  if (!look || (look.z0 === 1 && look.z1 === 1)) { m.style.transform = ""; return; }
+  m.style.transformOrigin = `${look.ax * 100}% ${look.ay * 100}%`;
+  m.style.transform = `scale(${zoomAt(look, t - (seg.from ?? seg.start)).toFixed(5)})`;
+}
 
 // ---------- little helpers ----------
 function clock(s) {
@@ -57,7 +71,7 @@ function players() { return state.useAudio ? [$("audio"), $("audio2")] : [$("vid
 function prepare(m, seg) {
   m.pause();
   m.currentTime = seg.start;
-  m.style.transform = seg.zoom ? `scale(${ZOOM})` : "";
+  frame(m, seg, seg.start);
 }
 function stopPlaying() {
   for (const m of players()) m.pause();
@@ -90,7 +104,10 @@ function playSegments(segs, btn, onSeg) {
       play.cur = 1 - play.cur;
       if (onSeg) onSeg(play.i, segs[play.i].start - (segs[play.i].from ?? segs[play.i].start));
       if (segs[play.i + 1]) prepare(m, segs[play.i + 1]);
-    } else if (onSeg) onSeg(play.i, m.currentTime - (seg.from ?? seg.start));
+    } else {
+      frame(m, seg, m.currentTime);
+      if (onSeg) onSeg(play.i, m.currentTime - (seg.from ?? seg.start));
+    }
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
@@ -232,7 +249,7 @@ function lineText(id) {
 }
 function clipSegs(from = 0, to = state.plan.pieces.length) {
   return state.plan.pieces.slice(from, to).map((p, k) => ({
-    start: p.start, end: p.end, from: p.start, zoom: state.zoom && (from + k) % 2 === 1, clip: from + k,
+    start: p.start, end: p.end, from: p.start, look: p.look, clip: from + k,
   }));
 }
 function pickedList() { return [...state.picked].filter((i) => i < state.plan.pieces.length).sort((a, b) => a - b); }
@@ -258,13 +275,16 @@ function renderTimeline() {
   const usable = Math.max(300, $("track").clientWidth - 16 - pieces.length * 6);
   state.pxPerSec = Math.min(140, Math.max(28, usable / Math.max(1, state.plan.total)));
   pieces.forEach((p, i) => {
-    const c = el("div", "clip" + (state.picked.has(i) ? " selected" : "") + (state.zoom && i % 2 ? " zoomed" : ""));
+    const c = el("div", "clip" + (state.picked.has(i) ? " selected" : ""));
     c.dataset.clip = i;
     c.style.width = `${Math.max(64, (p.end - p.start) * state.pxPerSec)}px`;
     c.title = p.lines.map(lineText).join(" ");
     c.appendChild(el("div", "clip-num", `${i + 1}`));
     c.appendChild(el("div", "clip-text", p.lines.map(lineText).join(" ")));
-    c.appendChild(el("div", "clip-len", `${(p.end - p.start).toFixed(1)} s`));
+    const foot = el("div", "clip-foot");
+    foot.appendChild(el("span", "clip-len", `${(p.end - p.start).toFixed(1)} s`));
+    if (p.look && p.look.name !== "none") foot.appendChild(el("span", "clip-look", `🔍 ${p.look.label}`));
+    c.appendChild(foot);
     for (const side of ["l", "r"]) {
       const g = el("div", `grip ${side}`);
       g.title = side === "l" ? "Drag to trim the start of this clip" : "Drag to trim the end of this clip";
@@ -293,6 +313,7 @@ function renderTimeline() {
     $("clip-play").textContent = picked.length === 1 ? "▶ Play this clip" : "▶ Play these";
   }
   drawHead();
+  showLookTools();
 }
 // ---- the red line ----
 function drawHead(scroll = false) {
@@ -323,7 +344,7 @@ function showFrame() {
   if (!at) return;
   const seg = clipSegs(at.i, at.i + 1)[0];
   const m = players().find((x) => x.classList.contains("active")) || players()[0];
-  m.style.transform = seg.zoom ? `scale(${ZOOM})` : "";
+  frame(m, seg, at.src);
   m.currentTime = at.src;
 }
 function seekTo(T) {
@@ -517,7 +538,7 @@ function toast(text) {
 }
 // Every change on the timeline (delete, trim, split, delete for good) is one Undo step.
 function remember(clips) {
-  state.undo.push({ clips, snap: JSON.parse(JSON.stringify({ sel: state.sel, edits: state.edits })) });
+  state.undo.push({ clips, snap: JSON.parse(JSON.stringify({ sel: state.sel, edits: state.edits, looks: state.looks })) });
 }
 function deleteClips() {
   const picked = pickedList();
@@ -551,6 +572,7 @@ function undoDelete() {
   if (!last) return;
   state.sel = last.snap.sel;
   state.edits = last.snap.edits;
+  state.looks = last.snap.looks || {};
   state.picked = new Set(last.clips);
   state.anchor = last.clips[0] ?? null;
   $("toast").hidden = true;
@@ -597,10 +619,180 @@ function setTimelineSmall(small) {
 $("tl-size").onclick = () => setTimelineSmall(!document.querySelector(".timeline").classList.contains("small"));
 async function refreshPlan() {
   clearTimeout(planTimer);
-  state.plan = await api().plan(state.sel, state.gap, { edits: state.edits });
+  state.plan = await api().plan(state.sel, state.gap, { edits: state.edits, looks: state.looks });
   state.picked = new Set(pickedList());
   return state.plan;
 }
+
+// ---------- clear, even voice ----------
+// The export does it properly in FFmpeg (voice.py). The preview plays the sound through the same
+// kind of filters in the window: rumble filter, compressor, and the volume change the export will make.
+const sound = { ctx: null, dry: null, wet: null, level: null };
+function soundGraph() {
+  if (sound.ctx) return sound;
+  const ctx = new AudioContext();
+  const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 80;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -20; comp.ratio.value = 3; comp.attack.value = 0.010; comp.release.value = 0.200; comp.knee.value = 6;
+  const level = ctx.createGain();
+  const limit = ctx.createDynamicsCompressor();
+  limit.threshold.value = -1; limit.ratio.value = 20; limit.attack.value = 0.002; limit.release.value = 0.1; limit.knee.value = 0;
+  const dry = ctx.createGain(), wet = ctx.createGain();
+  hp.connect(comp); comp.connect(level); level.connect(limit); limit.connect(wet);
+  dry.connect(ctx.destination); wet.connect(ctx.destination);
+  for (const id of ["video", "video2", "audio", "audio2"]) {
+    const src = ctx.createMediaElementSource($(id));
+    src.connect(dry); src.connect(hp);
+  }
+  Object.assign(sound, { ctx, dry, wet, level });
+  return sound;
+}
+function setVoicePreview(on, gainDb = 0) {
+  const g = soundGraph();
+  g.ctx.resume();
+  g.level.gain.value = 2 * 10 ** (gainDb / 20);  // the export's makeup (x2), then its loudness change
+  g.dry.gain.value = on ? 0 : 1;
+  g.wet.gain.value = on ? 1 : 0;
+}
+$("voice").onchange = async () => {
+  const on = $("voice").checked;
+  state.voice = on;
+  if (!on) { setVoicePreview(false); $("voice-note").textContent = "Off: your sound is kept exactly as recorded."; return; }
+  setVoicePreview(true, 0);
+  $("voice-note").textContent = "Measuring your voice…";
+  const r = await api().voice_gain(state.sel, state.gap, { edits: state.edits });
+  if (!state.voice) return;
+  if (r.error) { $("voice-note").textContent = r.error; return; }
+  setVoicePreview(true, r.gain);
+  state.voiceGain = r.gain;
+  $("voice-note").textContent = `On: ${r.gain >= 0 ? "about " + Math.round(r.gain) + " dB louder" : "about " + Math.round(-r.gain) + " dB quieter"}, evened out, rumble and hiss taken out. Press Play to hear it.`;
+};
+
+// ---------- camera moves ----------
+// Looks are kept per clip (by the clip's key, which stays the same when other clips change).
+// They apply to the chosen clips, or to every clip when none are chosen.
+function lookTargets() {
+  const picked = pickedList();
+  const ps = state.plan.pieces;
+  return (picked.length ? picked : ps.map((_, i) => i)).map((i) => ps[i]).filter(Boolean);
+}
+function setLooks(fn, note) {
+  const targets = lookTargets();
+  if (!targets.length) return;
+  stopPlaying();
+  remember(pickedList());
+  for (const p of targets) {
+    const old = state.looks[p.key] || {};
+    const next = fn(old, p);
+    if (next.look === "none" && !next.face) delete state.looks[p.key]; else state.looks[p.key] = next;
+  }
+  if (note) toast(note);
+  changed();
+}
+function showLookTools() {
+  const picked = pickedList(), ps = state.plan.pieces;
+  $("look-for").textContent = !ps.length ? "" : picked.length === 1 ? `Clip ${picked[0] + 1}:`
+    : picked.length ? `The ${picked.length} chosen clips:` : "All clips (choose clips on the timeline to change just those):";
+  const shown = picked.length ? ps[picked[0]] : ps[0];
+  const choice = shown ? state.looks[shown.key] || {} : {};
+  const same = lookTargets().every((p) => (state.looks[p.key] || {}).look === choice.look && (state.looks[p.key] || {}).zoom === choice.zoom);
+  $("look-pick").value = same ? (choice.look || "none") : "";
+  const z = shown && shown.look ? shown.look.z1 : 1;
+  $("look-zoom").value = Math.round((choice.look === "custom" ? choice.zoom : z) * 100);
+  $("look-zoom-val").textContent = `${$("look-zoom").value}%`;
+  // the face point of one chosen clip
+  const one = picked.length === 1 ? ps[picked[0]] : null;
+  $("aim-auto").hidden = !(one && state.looks[one.key] && state.looks[one.key].face) &&
+    !(!picked.length && Object.values(state.looks).some((c) => c.face));
+  const dot = $("face-dot");
+  dot.hidden = !one || state.aiming;
+  if (one) {
+    dot.style.left = `${one.face.x * 100}%`;
+    dot.style.top = `${one.face.y * 100}%`;
+    dot.classList.toggle("you", one.face.how === "you");
+    dot.title = { you: "You aimed here", found: "The app found your face here", guess: "No face found, so the zooms aim here" }[one.face.how];
+    $("aim-note").textContent = { you: "Aimed by you.", found: "Aimed at your face.", guess: "No face found; aiming at the middle." }[one.face.how];
+  } else $("aim-note").textContent = "";
+}
+async function fillLookPicker() {
+  const list = await api().looks();
+  const pick = $("look-pick");
+  pick.innerHTML = "";
+  const mixed = el("option", "", "(mixed)");
+  mixed.value = ""; mixed.disabled = true; mixed.hidden = true;
+  pick.appendChild(mixed);
+  for (const { name, label } of list) {
+    const o = el("option", "", label);
+    o.value = name;
+    pick.appendChild(o);
+  }
+  const custom = el("option", "", "Your own zoom (slider)");
+  custom.value = "custom"; custom.disabled = true; custom.hidden = true;
+  pick.appendChild(custom);
+}
+$("look-pick").onchange = () => {
+  const name = $("look-pick").value;
+  if (!name) return;
+  setLooks((old) => ({ ...old, look: name, zoom: undefined }));
+};
+$("look-zoom").oninput = () => { $("look-zoom-val").textContent = `${$("look-zoom").value}%`; };
+$("look-zoom").onchange = () => {
+  const z = +$("look-zoom").value / 100;
+  setLooks((old) => (z === 1 ? { ...old, look: "none", zoom: undefined } : { ...old, look: "custom", zoom: z }));
+};
+async function mixLooks() {
+  const ps = state.plan.pieces;
+  if (!ps.length) return;
+  const names = await api().mix_looks(ps.map((p) => p.end - p.start), state.mixSeed, ps.map((p) => p.face.how !== "guess"));
+  stopPlaying();
+  remember([]);
+  ps.forEach((p, i) => {
+    const old = state.looks[p.key] || {};
+    if (names[i] === "none" && !old.face) delete state.looks[p.key]; else state.looks[p.key] = { ...old, look: names[i], zoom: undefined };
+  });
+  $("shuffle").hidden = false;
+  const blind = ps.filter((p) => p.face.how === "guess").length;
+  toast(blind === ps.length ? "Your face wasn't found in these clips, so they're left as filmed. Press 🎯 Aim at my face first, then Mix for me."
+    : blind ? `Camera moves added. ${blind} clip${blind === 1 ? "" : "s"} where your face wasn't seen stay as filmed. Press ▶ Play to watch.`
+    : "Every clip has a camera move. Press ▶ Play to watch it, or Shuffle for a different mix.");
+  changed();
+}
+$("mix").onclick = () => mixLooks();
+$("shuffle").onclick = () => { state.mixSeed += 1; mixLooks(); };
+$("looks-reset").onclick = () => {
+  stopPlaying();
+  remember([]);
+  for (const [k, c] of Object.entries(state.looks)) {
+    if (c.face) state.looks[k] = { face: c.face, look: "none" }; else delete state.looks[k];
+  }
+  $("shuffle").hidden = true;
+  toast("Every clip is back to as filmed.");
+  changed();
+};
+// aim: click your face in the picture
+function setAiming(on) {
+  state.aiming = on;
+  if (on) stopPlaying();
+  $("screenbox").classList.toggle("aiming", on);
+  $("aim-tip").hidden = !on;
+  $("aim").textContent = on ? "Cancel" : "🎯 Aim at my face";
+  if (on) {
+    for (const m of players()) m.style.transform = "";
+    $("screenbox").scrollIntoView({ block: "nearest" });
+  }
+  showLookTools();
+}
+$("aim").onclick = () => setAiming(!state.aiming);
+$("screenbox").addEventListener("click", (e) => {
+  if (!state.aiming) return;
+  const r = $("screenbox").getBoundingClientRect();
+  const x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  const y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+  setAiming(false);
+  setLooks((old) => ({ look: "none", ...old, face: [+x.toFixed(4), +y.toFixed(4)] }),
+    pickedList().length ? "Zooms on the chosen clips now aim there." : "Zooms on every clip now aim there.");
+});
+$("aim-auto").onclick = () => setLooks((old) => ({ ...old, face: undefined }));
 
 // ---------- the video's size: drag the line beside it, or press Bigger ----------
 function fitVideo() {
@@ -685,7 +877,9 @@ window.TC = {
   loaded(data) {
     state.data = data;
     state.sel = {}; state.defaults = {}; state.open = new Set(); state.picked = new Set(); state.anchor = null; state.undo = [];
-    state.edits = { removed: [], splits: [] }; state.head = 0;
+    state.edits = { removed: [], splits: [] }; state.head = 0; state.looks = {}; state.mixSeed = 0;
+    if (state.voice) { $("voice").checked = false; state.voice = false; if (sound.ctx) setVoicePreview(false); }
+    $("shuffle").hidden = true;
     for (const l of data.lines) {
       state.sel[l.id] = { kept: true, take: l.chosen };
       state.defaults[l.id] = { kept: true, take: l.chosen };
@@ -706,6 +900,7 @@ window.TC = {
       `When you're happy, press “Export finished video” at the top right. It's saved next to your original as “${data.name.slice(0, dot)} - cut${data.name.slice(dot)}”. Your original is never changed.`;
     show("review");
     fitVideo();
+    if ($("look-pick").options.length < 2) fillLookPicker();
     if (!data.lines.length) {
       dialog("No speech found", "The app couldn't hear anyone speaking in this video.", [["OK", closeDialog, true]]);
     }
@@ -776,13 +971,10 @@ $("hear-gap").onclick = async () => {
   const a = pieces[i], b = pieces[i + 1];
   const from = Math.max(a.start, a.end - HEAR);
   playSegments([
-    { start: from, end: a.end, zoom: state.zoom && i % 2 === 1, clip: i },
-    { start: b.start, end: Math.min(b.end, b.start + HEAR), zoom: state.zoom && (i + 1) % 2 === 1, clip: i + 1 },
+    { start: from, end: a.end, from: a.start, look: a.look, clip: i },
+    { start: b.start, end: Math.min(b.end, b.start + HEAR), from: b.start, look: b.look, clip: i + 1 },
   ], $("hear-gap"), (k, into = 0) => followPlayhead(i + k, k === 0 ? into + from - a.start : into));
 };
-for (const r of document.querySelectorAll('input[name="jump"]')) {
-  r.onchange = () => { state.zoom = r.value === "zoom" && r.checked; stopPlaying(); renderTimeline(); };
-}
 // Play carries on from the red line; pressing it again pauses there.
 $("play-all").dataset.stop = "⏸ Pause";
 $("play-all").onclick = () => {
@@ -836,7 +1028,7 @@ window.addEventListener("resize", () => { fitVideo(); if (state.data) renderTime
 $("export").onclick = () => {
   stopPlaying();
   dialog("Making your finished video…", "0%", [], 0);
-  api().export(state.sel, state.gap, { edits: state.edits, zoom: state.zoom });
+  api().export(state.sel, state.gap, { edits: state.edits, looks: state.looks, voice: state.voice });
 };
 
 // highlight the drop area while a file is dragged over the window (Python handles the actual drop)

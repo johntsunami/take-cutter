@@ -77,7 +77,8 @@ def filter(spec: dict, w: int, h: int, fps: float) -> str:
         x, y = ax * (w - cw), ay * (h - ch)
         return (f"crop=w={cw:.3f}:h={ch:.3f}:x={x:.3f}:y={y:.3f}:exact=1,"
                 f"scale={w}:{h}:flags=lanczos")
-    u = f"min(1,max(0,in/{fps * spec['ramp']:.4f}))"
+    # perspective counts frames from 1 ("in"), so frame 1 is time 0
+    u = f"min(1,max(0,(in-1)/{fps * spec['ramp']:.4f}))"
     if spec["ease"] == "inout":
         e = f"({u}*{u}*(3-2*{u}))"
     elif spec["ease"] == "out":
@@ -93,10 +94,11 @@ def filter(spec: dict, w: int, h: int, fps: float) -> str:
     return f"perspective={args}:sense=source:interpolation=cubic:eval=frame"
 
 
-def mix(durations: list[float], seed: int = 0) -> list[str]:
+def mix(durations: list[float], seed: int = 0, faces: list[bool] | None = None) -> list[str]:
     """A look for every clip so the video feels edited by hand: a wide shot first, never the same
     look twice in a row, a wide shot at least every third clip, slow moves on long clips and
-    punch-ins on short ones. The same seed always gives the same mix ("Shuffle" changes the seed)."""
+    punch-ins on short ones. Clips where no face was seen stay as filmed (a zoom there would only
+    show a shirt or a wall). The same seed always gives the same mix ("Shuffle" changes the seed)."""
     rng = random.Random(seed)
     out: list[str] = []
     for i, d in enumerate(durations):
@@ -106,7 +108,7 @@ def mix(durations: list[float], seed: int = 0) -> list[str]:
             if name == "none":
                 break
             run += 1
-        if i == 0:
+        if i == 0 or (faces is not None and not faces[i]):
             pick = "none"
         elif run >= 2:
             pick = "none"

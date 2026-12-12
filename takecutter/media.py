@@ -82,6 +82,7 @@ def probe(path: str | Path) -> dict:
         "sar": sar if sar not in ("0:1", "N/A") else "1:1",
         "vcodec": video.get("codec_name"),
         "audio_index": audios.index(audio),
+        "sample_rate": int(audio.get("sample_rate") or 48000),
         "hdr": transfer in ("smpte2084", "arib-std-b67"),
     }
 
