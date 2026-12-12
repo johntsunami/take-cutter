@@ -1,0 +1,94 @@
+# ✂ Take Cutter
+
+**Record yourself in one long take. Take Cutter cuts out the silences, the false starts and the retakes, and keeps your best version of each line.**
+
+You talk to the camera, glance at your notes, try a line quietly, then say it properly (maybe two or three times). Take Cutter listens to the recording, finds every line you said, keeps the **last complete take** of each one and cuts everything else. You check the result, change anything you like, and export one finished video at the same quality as your original.
+
+- **Everything stays on your computer.** No account, no sign-in, no fees, nothing is uploaded anywhere.
+- **Your original video is never changed.** The finished video is saved next to it as *"name - cut.mp4"*.
+- **Works with iPhone videos:** upright or sideways, 4K, 60 fps and HDR stay as they are.
+- English speech only, for now. Windows 10 and 11 (64-bit).
+
+![Your lines and the clip timeline](docs/5-timeline.png)
+
+---
+
+## Install (the easy way)
+
+1. Go to the **[Releases page](../../releases/latest)** and download **`Take-Cutter-Setup-….exe`** (about 600 MB, because everything is included inside).
+2. Double-click it.
+   - Windows may show a blue box saying *"Windows protected your PC"*. That's because this is a small free app without a paid publisher certificate. Click **More info**, then **Run anyway**.
+3. Click **Install**. That's it. There's nothing else to install, and no account to make.
+
+You'll find **Take Cutter** on your desktop and in the Start menu, with a scissors icon.
+
+To remove it later: **Settings → Apps → Installed apps → Take Cutter → Uninstall**.
+
+---
+
+## How to use it
+
+1. **Open your video.** Drag an mp4 or mov file into the window, or click **Choose a video…**. Recordings up to about an hour are fine.
+   - *Optional:* if you have a script, paste it in. It's only used to match your lines better and isn't needed.
+2. **Wait while it listens.** It works out every word you said and when you said it. This happens on your computer: a 10-minute video takes roughly 1 to 3 minutes, depending on the computer.
+3. **Check your lines.** Each row is one line it kept.
+   - Press **▶** to hear it.
+   - Rows marked **Please check** are ones it wasn't sure about.
+   - **Other takes** lets you pick a different take of that line instead.
+   - **Remove** drops a line, and **Bring back** returns it.
+4. **Use the clip timeline** at the bottom. Each block is one clip of your finished video.
+   - **Play all** (or the Space bar) previews the whole finished video without exporting.
+   - Click a clip and press **Delete**, or right-click it and choose **Delete**. The clips either side join up.
+   - Made a mistake? Click **Undo** (or press Ctrl+Z).
+5. **Choose the pause between sentences** with the slider, and press **▶ Hear this pause** to try it. Pauses in the middle of a sentence are never shortened.
+6. **Click Export finished video** (top right). When it's done, click **Show in folder**.
+
+![Right-click a clip to play or delete it](docs/5b-right-click.png)
+
+**Tip:** Take Cutter keeps the *last complete* take of a line. If you mess up, just say the whole line again.
+
+### The little scissors by the clock
+
+While Take Cutter is open, it has a scissors icon at the bottom right of the taskbar. Right-click it to show the window, open a video, find your last finished video, or quit.
+
+---
+
+## Good to know
+
+- **The first time you open a video**, loading the listening part takes a few extra seconds.
+- **If your PC can't play iPhone (HEVC) videos**, Take Cutter makes a small preview copy by itself, so you can still see the picture while editing. Your export is always made from the original, at full quality.
+- **HDR iPhone videos** export as HDR. Dolby Vision becomes regular HDR, which looks almost the same.
+- **Exporting** makes a new video file, so it takes a while: roughly as long as the finished video, or longer for 4K.
+
+---
+
+## For developers
+
+Running from the code (Windows):
+
+1. Download or clone this repository.
+2. Double-click **`Set up Take Cutter.bat`**. It installs Python 3.12 and FFmpeg if they're missing, installs everything else, downloads the English listening model (about 480 MB), and puts a shortcut on your desktop.
+
+Or by hand:
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -c "from faster_whisper import download_model; download_model('small.en', output_dir='models/small.en')"
+.venv\Scripts\python run.py
+```
+
+FFmpeg must be on PATH, or its `ffmpeg.exe` and `ffprobe.exe` must be in a folder called `ffmpeg` here.
+
+**Tests:** `.venv\Scripts\python -m pytest`. They make their own test recordings with Windows' built-in voice, so no sample files are needed. The screen tests use Microsoft Edge.
+
+**Building the installer:** install PyInstaller (`pip install pyinstaller`) and [Inno Setup 6](https://jrsoftware.org/isinfo.php), then run `packaging\build-installer.bat 0.1.0`.
+
+### What's inside
+
+| Part | What it does |
+|---|---|
+| [faster-whisper](https://github.com/SYSTRAN/faster-whisper) with the Whisper `small.en` model | Listens to your recording and times each word |
+| [FFmpeg](https://ffmpeg.org) | Reads and writes the video. The installer includes a GPL build from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/); its licence is in the `ffmpeg` folder of the installed app, and its source code is at [ffmpeg.org](https://ffmpeg.org/download.html) |
+| [pywebview](https://pywebview.flowrl.com) | The app window |
+| [pystray](https://github.com/moses-palmer/pystray) | The scissors icon by the clock |

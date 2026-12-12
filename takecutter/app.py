@@ -296,8 +296,29 @@ def serve_for_test() -> str:
     return serve()[1] + "?test"
 
 
+def self_check(video: str, report: str) -> None:
+    """Hidden check for the packaged app: listen to a video and export it, no window.
+    "Take Cutter.exe" --self-check <video> <report.json>"""
+    import json
+    import time
+    t0 = time.time()
+    try:
+        project = Project(video)
+        project.analyse()
+        out = project.export(project.default_selection(), 0.5, True,
+                             target=Path(report).with_suffix(".mp4"))
+        result = {"ok": True, "lines": [l["takes"][l["chosen"]]["text"] if l["chosen"] is not None else None
+                                        for l in project.to_json()["lines"]],
+                  "export": str(out), "seconds": round(time.time() - t0, 1)}
+    except Exception:  # noqa: BLE001
+        result = {"ok": False, "error": traceback.format_exc()}
+    Path(report).write_text(json.dumps(result, indent=1), encoding="utf-8")
+
+
 def main():
     global window
+    if len(sys.argv) == 4 and sys.argv[1] == "--self-check":
+        return self_check(sys.argv[2], sys.argv[3])
     if os.name == "nt":  # group the taskbar button under Take Cutter, not Python
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("TakeCutter.App")

@@ -134,3 +134,4 @@ button.playing { background: var(--accent); color: var(--accent-ink); border-col
 .toast .ghost { color: #fff; border: none; }
 .toast button.primary { padding: 6px 16px; }
 .note { background: var(--warn-bg); color: var(--warn-ink); border-radius: 8px; padding: 8px 12px; font-size: 13px; margin-top: 6px; }
+.timeline button { white-space: nowrap; }
