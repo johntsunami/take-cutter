@@ -14,7 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
-from make_test_video import build  # noqa: E402
+from make_test_video import QUICK_SCRIPT, build  # noqa: E402
 from takecutter import media, transcribe  # noqa: E402
 from takecutter.project import Project  # noqa: E402
 from takecutter.takes import similarity, tokens  # noqa: E402
@@ -111,3 +111,27 @@ def test_export_makes_the_right_video_and_leaves_original_alone(recording, zoom,
     assert t.count("water them deeply") == 1, heard
     for phrase in ("welcome to this short video", "early in the morning", "happy gardening"):
         assert phrase in t, heard
+
+
+@pytest.fixture(scope="module")
+def quick(tmp_path_factory):
+    """Stumbles followed by a restart after only 0.15-0.4 s, and two sentences said close together."""
+    video = tmp_path_factory.mktemp("quick") / "quick.mp4"
+    truth = build(video, QUICK_SCRIPT)
+    project = Project(video)
+    project.analyse()
+    return truth, project
+
+
+def test_quick_restarts_are_cut_and_proper_takes_kept(quick):
+    truth, project = quick
+    pieces = project.pieces(project.default_selection(), GAP)
+    for line in truth["lines"]:
+        covered = sum(overlap(p["start"], p["end"], line["start"], line["end"]) for p in pieces)
+        if line["keep"]:
+            assert covered == pytest.approx(line["end"] - line["start"], abs=0.001), line
+        else:
+            assert covered == 0, (line, pieces)
+    # the short natural pauses between real sentences are left alone (never shortened or cut out)
+    soil, drain = truth["lines"][2], truth["lines"][3]
+    assert any(p["start"] <= soil["start"] and p["end"] >= drain["end"] for p in pieces)

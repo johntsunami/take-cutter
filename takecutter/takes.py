@@ -65,6 +65,44 @@ class Line:
         return self.takes[-1].end
 
 
+RESTART_MATCH = 0.7       # how closely a quick restart must repeat the abandoned attempt
+
+
+def _word_token(w: dict) -> str:
+    return "".join(tokens(w["word"]))
+
+
+def split_restarts(words: list[dict]) -> list[list[dict]]:
+    """Split where you stopped and started a sentence again with hardly any pause.
+
+    "today I want to talk about tomatoes and | today I want to talk about growing tomatoes"
+    The second attempt starts with the same word as the first and mostly repeats it.
+    A phrase that just happens to come up twice doesn't count, because what follows differs.
+    """
+    t = [_word_token(w) for w in words]
+    out, seg, j = [], 0, 1
+    while j < len(words):
+        best, best_i = 0.0, None
+        for i in range(seg, j):
+            if not t[i] or t[i] != t[j]:
+                continue
+            n = j - i
+            if n == 1:
+                score = 1.0 if j + 1 < len(words) else 0.0  # "so, so that's all" (a stutter)
+            else:
+                score = SequenceMatcher(None, t[i:j], t[j:j + n], autojunk=False).ratio()
+            if score > best:
+                best, best_i = score, i
+        if best_i is not None and best >= RESTART_MATCH:
+            if best_i > seg:
+                out.append(words[seg:best_i])
+            out.append(words[best_i:j])
+            seg = j
+        j += 1
+    out.append(words[seg:])
+    return [part for part in out if part]
+
+
 def split_utterances(words: list[dict]) -> list[Utterance]:
     utts: list[Utterance] = []
     current: list[dict] = []
@@ -80,7 +118,8 @@ def split_utterances(words: list[dict]) -> list[Utterance]:
         current.append(w)
     if current:
         utts.append(Utterance(len(utts), current))
-    return [u for u in utts if u.toks]
+    pieces = [part for u in utts for part in split_restarts(u.words)]
+    return [Utterance(i, ws) for i, ws in enumerate(p for p in pieces if tokens(" ".join(w["word"] for w in p)))]
 
 
 def similarity(a: list[str], b: list[str]) -> float:
@@ -152,8 +191,15 @@ def pick_take(line: Line) -> None:
     reasons = []
     if line.chosen != len(line.takes) - 1:
         reasons.append("The last take looked cut short, so an earlier take was picked.")
-    if line.match_scores and min(line.match_scores) < 0.85:
+    chosen = line.takes[line.chosen]
+    others = [line.takes[i] for i in complete if i != line.chosen]
+    if any(similarity(chosen.toks, t.toks) < 0.85 for t in others):
         reasons.append("These takes are worded quite differently. Check they really are the same line.")
+    for i, t in enumerate(line.takes):
+        if i != line.chosen and len(t.toks) == 1 and line.takes[line.chosen].toks[:1] == t.toks:
+            reasons.append(f'A repeated "{t.text.strip(",.")}" at the start was taken out. '
+                           "If you said it twice on purpose, check this.")
+            break
     if line.takes[line.chosen].prob < 0.6:
         reasons.append("Some words in this line were hard to make out.")
     line.unsure = reasons

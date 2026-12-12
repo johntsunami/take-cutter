@@ -55,6 +55,51 @@ def speech_edges(start: float, end: float, db: np.ndarray, th: float,
     return i * HOP, j * HOP
 
 
+MIN_SILENCE = 0.1    # a quiet stretch this long is a real break between two bits of speech
+LOOK_INSIDE = 0.35   # Whisper's time can be this far inside the real break...
+LOOK_OUTSIDE = 0.6   # ...or this far outside it
+
+
+def quiet_runs(db: np.ndarray, th: float, a: float, b: float) -> list[tuple[float, float]]:
+    """Quiet stretches (at least MIN_SILENCE long) that touch the window [a, b], at full length."""
+    n = len(db)
+    quiet = db <= th
+    i, end = _idx(a, n), _idx(b, n)
+    runs = []
+    while i <= end:
+        if quiet[i]:
+            s = i
+            while s > 0 and quiet[s - 1]:
+                s -= 1
+            e = i
+            while e < n - 1 and quiet[e + 1]:
+                e += 1
+            if (e - s + 1) * HOP >= MIN_SILENCE:
+                runs.append((s * HOP, (e + 1) * HOP))
+            i = e + 1
+        else:
+            i += 1
+    return runs
+
+
+def _nearest(runs, t):
+    def dist(r):
+        return 0.0 if r[0] <= t <= r[1] else min(abs(t - r[0]), abs(t - r[1]))
+    return min(runs, key=dist) if runs else None
+
+
+def real_break_before(start: float, end: float, db: np.ndarray, th: float):
+    """The real silence just before this speech: (where it starts, where the voice begins)."""
+    r = _nearest(quiet_runs(db, th, start - LOOK_OUTSIDE, min(end, start + LOOK_INSIDE)), start)
+    return r if r and r[1] < end - 0.05 else None
+
+
+def real_break_after(start: float, end: float, db: np.ndarray, th: float):
+    """The real silence just after this speech: (where the voice stops, where the silence ends)."""
+    r = _nearest(quiet_runs(db, th, max(start, end - LOOK_INSIDE), end + LOOK_OUTSIDE), end)
+    return r if r and r[0] > start + 0.05 else None
+
+
 def plan_pieces(spans: list[tuple[float, float, list[int]]], all_speech: list[tuple[float, float]],
                 db: np.ndarray, gap: float, duration: float, fps: float) -> list[dict]:
     """spans: (start, end, line ids) of each kept stretch of speech, from Whisper's words.
@@ -73,12 +118,20 @@ def plan_pieces(spans: list[tuple[float, float, list[int]]], all_speech: list[tu
         # never reach further than halfway towards a neighbouring bit of speech
         lo = max(0.0, (prev_end + on) / 2) if prev_end else 0.0
         hi = min(duration, (off + next_start) / 2) if next_start < duration else duration
+        # Whisper's times can be off right where you restart a sentence, so use the real
+        # silence in the sound when there is one close by.
+        before = real_break_before(start, end, db, th)
+        if before:
+            lo, on = (before[0] if before[0] > 0 else 0.0), before[1]
+        after = real_break_after(start, end, db, th)
+        if after:
+            off, hi = after[0], min(duration, after[1])
         a, b = max(lo, on - half), min(hi, off + half)
         # line up with picture frames so sound and picture stay together (nearest frame,
         # but never into the voice itself)
         a2, b2 = round(a * fps) / fps, round(b * fps) / fps
-        a = a2 if a2 <= on else np.floor(a * fps + 1e-6) / fps
-        b = b2 if b2 >= off else np.ceil(b * fps - 1e-6) / fps
+        a = a2 if lo - 1e-6 <= a2 <= on else (np.ceil(a * fps - 1e-6) / fps if a2 < lo else np.floor(a * fps + 1e-6) / fps)
+        b = b2 if off <= b2 <= hi + 1e-6 else (np.floor(b * fps + 1e-6) / fps if b2 > hi else np.ceil(b * fps - 1e-6) / fps)
         b = min(duration, b)
         pieces.append({"start": round(float(a), 4), "end": round(float(b), 4), "lines": list(line_ids)})
     merged: list[dict] = []

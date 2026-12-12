@@ -100,3 +100,22 @@ def test_dropped_take_in_between_is_not_joined():
     utts = split_utterances(say("Water them deeply", 1) + say("Water them deeply twice a week.", 2.8))
     spans = kept_spans([(utts[1], 0)], utts)
     assert len(spans) == 1 and spans[0][0] == utts[1].start
+
+
+def test_quick_restart_without_a_pause_is_split():
+    words = say("Water them in the eve", 1) + say("water them in the morning, not the evening.", 2.55)  # 0.05 s apart
+    lines = analyse(words)
+    assert len(lines) == 1 and len(lines[0].takes) == 2
+    assert kept_texts(lines) == ["water them in the morning, not the evening."]
+    assert not lines[0].unsure  # an obvious stumble needn't be checked
+
+
+def test_phrase_said_twice_on_purpose_is_not_split():
+    lines = analyse(say("Growing tomatoes is fun because growing tomatoes gives you fresh food.", 1))
+    assert len(lines) == 1 and len(lines[0].takes) == 1
+
+
+def test_stutter_is_removed_but_flagged():
+    lines = analyse(say("So so that's all for today.", 1))
+    assert kept_texts(lines) == ["so that's all for today."]
+    assert lines[0].unsure
