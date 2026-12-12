@@ -10,6 +10,7 @@
   <div class="brand"><span class="logo">✂</span> Take Cutter</div>
   <div id="filename" class="filename"></div>
   <button id="again" class="ghost" hidden>Open another video</button>
+  <button id="export" class="primary" hidden>Export finished video</button>
 </header>
 
 <main>
@@ -42,8 +43,12 @@
   <section id="review" class="screen" hidden>
     <aside class="side">
       <div class="player">
-        <video id="video" preload="auto"></video>
+        <div id="screenbox" class="screenbox">
+          <video id="video" class="active" preload="auto"></video>
+          <video id="video2" preload="auto"></video>
+        </div>
         <audio id="audio" preload="auto"></audio>
+        <audio id="audio2" preload="auto"></audio>
         <div id="audio-note" class="hint" hidden>This video can't be shown here, so you'll only hear the sound. The export is not affected.</div>
       </div>
 
@@ -51,18 +56,18 @@
         <label class="setting">
           <span>Pause between sentences</span>
           <span class="slider-row"><span class="end-label">Shorter</span><input id="gap" type="range" min="60" max="1200" step="10" value="500"><span class="end-label">Longer</span></span>
-          <span class="gap-read"><b id="gap-val">500 ms</b> <span id="gap-note" class="hint"></span></span>
-          <span class="hint">1000 ms is one second. Pauses in the middle of a sentence are never shortened, and no pause is made longer than it really was.</span>
+          <span class="gap-read"><b id="gap-val">500 ms</b> <span id="gap-note" class="hint"></span>
+            <button id="hear-gap" class="small">▶ Hear this pause</button></span>
+          <span class="hint">1000 ms is one second. "Hear this pause" plays the end of one clip and the start of the next. Pauses in the middle of a sentence are never shortened, and no pause is made longer than it really was.</span>
         </label>
 
         <div class="setting">
-          <span>Between pieces, the picture jumps a little. How should that look?</span>
+          <span>Between clips, the picture jumps a little. How should that look?</span>
           <label class="radio"><input type="radio" name="jump" value="none" checked> Leave as is</label>
-          <label class="radio"><input type="radio" name="jump" value="zoom"> Slight zoom on every other piece</label>
+          <label class="radio"><input type="radio" name="jump" value="zoom"> Slight zoom on every other clip</label>
         </div>
 
         <div class="summary" id="summary"></div>
-        <button id="export" class="primary wide">Export finished video</button>
         <p class="hint" id="export-hint"></p>
       </div>
     </aside>
@@ -70,12 +75,45 @@
     <div class="list-wrap">
       <div class="list-head">
         <h2>Your lines</h2>
-        <p class="hint">One row for each line that's kept. Press ▶ to hear it. Rows marked <span class="badge check">Please check</span> are ones the app wasn't sure about.</p>
+        <p class="hint">One row for each line. Press ▶ to hear it. Rows marked <span class="badge check">Please check</span> are ones the app wasn't sure about.</p>
       </div>
       <ol id="lines" class="lines"></ol>
     </div>
+
+    <div class="timeline">
+      <div class="tl-bar">
+        <button id="play-all" class="primary">▶ Play all</button>
+        <span id="tl-time" class="tl-time">0:00 / 0:00</span>
+        <span id="tl-hint" class="hint">Each block is one clip of the finished video. The breaks between them are the cuts. Click a clip to choose it, then press Delete. Or right-click a clip.</span>
+        <span id="clip-tools" class="clip-tools" hidden>
+          <b id="clip-name"></b>
+          <button id="clip-play">▶ Play this clip</button>
+          <button id="clip-from">▶ Play from here</button>
+          <button id="clip-delete" class="danger">Delete this clip</button>
+        </span>
+        <span class="spacer"></span>
+        <button id="undo" disabled>↶ Undo delete</button>
+      </div>
+      <div id="track" class="track"><div id="playhead" class="playhead" hidden></div></div>
+    </div>
   </section>
 </main>
+
+<!-- right-click menu for a clip -->
+<div id="ctx" class="ctx" hidden>
+  <button data-act="play">▶ Play this clip</button>
+  <button data-act="from">▶ Play from here</button>
+  <hr>
+  <button data-act="delete" class="danger">✕ Delete this clip</button>
+  <button data-act="undo" id="ctx-undo">↶ Undo delete</button>
+</div>
+
+<!-- "clip deleted" message with an undo button -->
+<div id="toast" class="toast" hidden>
+  <span id="toast-text"></span>
+  <button id="toast-undo" class="primary">↶ Undo</button>
+  <button id="toast-close" class="ghost" title="Close">✕</button>
+</div>
 
 <!-- export progress / done / errors -->
 <div id="overlay" class="overlay" hidden>

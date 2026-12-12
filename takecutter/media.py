@@ -49,14 +49,32 @@ def probe(path: str | Path) -> dict:
         raise RuntimeError("This file has no picture. Please choose a video file.")
     if audio is None:
         raise RuntimeError("This video has no sound, so there is nothing to listen to.")
+    # Phones often store an upright video sideways with a "turn it" note. FFmpeg turns the
+    # picture while cutting, so work with the size as it is shown, not as it is stored.
+    rotation = 0
+    for side in video.get("side_data_list", []):
+        if "rotation" in side:
+            rotation = int(float(side["rotation"]))
+    rotation = rotation or int(video.get("tags", {}).get("rotate", 0) or 0)
+    width, height = int(video["width"]), int(video["height"])
+    if abs(rotation) % 180 == 90:
+        width, height = height, width
+    pix_fmt = video.get("pix_fmt", "yuv420p")
+    transfer = video.get("color_transfer", "")
     rate = video.get("avg_frame_rate") or video.get("r_frame_rate") or "30/1"
     fps = float(Fraction(rate)) if rate != "0/0" else 30.0
     sar = video.get("sample_aspect_ratio", "1:1")
     return {
         "duration": float(info["format"].get("duration") or video.get("duration") or 0),
         "fps": fps or 30.0,
-        "width": int(video["width"]),
-        "height": int(video["height"]),
+        "width": width,
+        "height": height,
+        "rotation": rotation,
+        "pix_fmt": pix_fmt,
+        # 10-bit colour or HDR (e.g. iPhone "HDR video") needs a 10-bit export to keep its look
+        "ten_bit": "10" in pix_fmt or "12" in pix_fmt or transfer in ("smpte2084", "arib-std-b67"),
+        "color": {k: video[k] for k in ("color_primaries", "color_transfer", "color_space", "color_range")
+                  if video.get(k) and video[k] != "unknown"},
         "sar": sar if sar not in ("0:1", "N/A") else "1:1",
         "vcodec": video.get("codec_name"),
     }

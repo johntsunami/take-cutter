@@ -9,6 +9,17 @@ from typing import Callable
 from .media import NO_WINDOW, tool
 
 ZOOM = 1.08  # "slight zoom": every other piece is shown 8% closer
+_running: dict = {}  # the export in progress, so quitting the app can stop it cleanly
+
+
+def cancel() -> None:
+    """Stop an export in progress and remove its half-made file."""
+    proc, target = _running.get("proc"), _running.get("target")
+    if proc and proc.poll() is None:
+        proc.kill()
+        proc.wait()
+        if target:
+            Path(target).unlink(missing_ok=True)
 
 
 def output_path(source: Path) -> Path:
@@ -18,6 +29,24 @@ def output_path(source: Path) -> Path:
         candidate = source.with_name(f"{source.stem} - cut ({n}){source.suffix}")
         n += 1
     return candidate
+
+
+def video_settings(info: dict) -> list[str]:
+    """Encoder settings that keep the original's look: same size and frame rate, very high quality.
+
+    Ordinary videos: H.264, which plays everywhere. 10-bit or HDR videos (e.g. iPhone HDR):
+    10-bit HEVC with the same colour information, so bright HDR footage doesn't turn dull.
+    """
+    if info.get("ten_bit"):
+        out = ["-c:v", "libx265", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p10le",
+               "-tag:v", "hvc1", "-x265-params", "log-level=error"]
+    else:
+        out = ["-c:v", "libx264", "-crf", "17", "-preset", "medium", "-pix_fmt", "yuv420p"]
+    names = {"color_primaries": "-color_primaries", "color_transfer": "-color_trc",
+             "color_space": "-colorspace", "color_range": "-color_range"}
+    for key, value in info.get("color", {}).items():
+        out += [names[key], value]
+    return out + ["-fps_mode", "passthrough"]
 
 
 def filter_graph(pieces: list[dict], info: dict, zoom_every_other: bool) -> str:
@@ -53,13 +82,13 @@ def export(source: str | Path, pieces: list[dict], info: dict, zoom_every_other:
         cmd = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-nostats",
                "-i", str(source), "-/filter_complex", str(script),
                "-map", "[outv]", "-map", "[outa]",
-               # very high quality: looks the same as the original
-               "-c:v", "libx264", "-crf", "17", "-preset", "medium", "-pix_fmt", "yuv420p",
+               *video_settings(info),
                "-c:a", "aac", "-b:a", "256k",
                "-map_metadata", "0", "-movflags", "+faststart",
                "-progress", "pipe:1", str(target)]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 creationflags=NO_WINDOW)
+        _running.update(proc=proc, target=target)
         for line in proc.stdout:
             if line.startswith("out_time_us=") and progress and total:
                 try:
@@ -67,7 +96,9 @@ def export(source: str | Path, pieces: list[dict], info: dict, zoom_every_other:
                 except ValueError:
                     pass
         err = proc.stderr.read()
-        if proc.wait() != 0:
+        code = proc.wait()
+        _running.clear()
+        if code != 0:
             target.unlink(missing_ok=True)
             raise RuntimeError("Making the finished video failed.\n\n" + err.strip()[-800:])
     if progress:

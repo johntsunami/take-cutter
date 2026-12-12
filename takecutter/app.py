@@ -15,10 +15,12 @@ from pathlib import Path
 import webview
 from webview.dom import DOMEventHandler
 
+from . import export as exporter
 from .media import app_root, write_preview_wav
 from .project import Project
 
 UI = app_root() / "takecutter" / "ui"
+ASSETS = app_root() / "takecutter" / "assets"
 VIDEO_TYPES = {".mp4", ".mov", ".m4v"}
 TOKEN = secrets.token_urlsafe(16)  # only this window can fetch the video from the little local server
 
@@ -26,6 +28,7 @@ TOKEN = secrets.token_urlsafe(16)  # only this window can fetch the video from t
 class State:
     project: Project | None = None
     preview_wav: Path | None = None
+    last_export: Path | None = None
     busy = False
 
 
@@ -164,6 +167,7 @@ class Api:
             try:
                 out = state.project.export(selection, float(gap), bool(zoom),
                                            lambda frac: js("exportProgress", frac))
+                state.last_export = out
                 js("exported", str(out))
             except Exception as e:  # noqa: BLE001
                 js("error", friendly(e))
@@ -179,6 +183,62 @@ class Api:
         os.startfile(os.path.normpath(path))  # noqa: S606 - opens the user's own exported video
 
 
+def set_window_icon(win: webview.Window) -> None:
+    """Show the scissors in the window's corner and on the taskbar (the packaged app gets it anyway)."""
+    try:
+        import clr  # noqa: F401  (part of the window library on Windows)
+        from System import Action
+        from System.Drawing import Icon
+        form = win.native
+        form.Invoke(Action(lambda: setattr(form, "Icon", Icon(str(ASSETS / "icon.ico")))))
+    except Exception:  # noqa: BLE001 - only cosmetic
+        pass
+
+
+# ---------- the little icon by the clock (system tray) ----------
+def bring_to_front():
+    if window:
+        window.restore()
+        window.show()
+        window.on_top = True
+        window.on_top = False
+
+
+def start_tray():
+    try:
+        import pystray
+        from PIL import Image
+    except ImportError:
+        return None
+
+    def open_video(icon, item):
+        bring_to_front()
+        path = Api().pick_file()
+        if path:
+            js("fileChosen", path)
+
+    def show_last(icon, item):
+        if state.last_export and state.last_export.exists():
+            Api().show_in_folder(str(state.last_export))
+
+    def quit_app(icon, item):
+        icon.stop()
+        if window:
+            window.destroy()
+
+    menu = pystray.Menu(
+        pystray.MenuItem("Show Take Cutter", lambda icon, item: bring_to_front(), default=True),
+        pystray.MenuItem("Open a video…", open_video),
+        pystray.MenuItem("Show my last finished video", show_last,
+                         enabled=lambda item: bool(state.last_export and state.last_export.exists())),
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Quit Take Cutter", quit_app),
+    )
+    icon = pystray.Icon("TakeCutter", Image.open(ASSETS / "tray.png"), "Take Cutter", menu)
+    icon.run_detached()
+    return icon
+
+
 def on_loaded(win: webview.Window):
     def on_drop(e):
         files = e.get("dataTransfer", {}).get("files", [])
@@ -188,6 +248,7 @@ def on_loaded(win: webview.Window):
         else:
             js("error", "That didn't look like a video file. Try the Choose a video button instead.")
 
+    set_window_icon(win)
     doc = win.dom.document
     doc.events.dragenter += DOMEventHandler(lambda e: None, True, True)
     doc.events.dragover += DOMEventHandler(lambda e: None, True, True, debounce=500)
@@ -211,11 +272,19 @@ def serve_for_test() -> str:
 
 def main():
     global window
+    if os.name == "nt":  # group the taskbar button under Take Cutter, not Python
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("TakeCutter.App")
     server, url = serve()
-    window = webview.create_window("Take Cutter", url, js_api=Api(), width=1180, height=820,
-                                   min_size=(900, 640), background_color="#f6f4ef")
+    window = webview.create_window("Take Cutter", url, js_api=Api(), width=1280, height=900,
+                                   min_size=(1000, 700), background_color="#f6f4ef")
     window.events.loaded += lambda: on_loaded(window)
+    tray = start_tray()
     webview.start()
+    # the window was closed (or Quit was chosen): tidy up
+    exporter.cancel()
+    if tray:
+        tray.stop()
     server.shutdown()
     if state.preview_wav:
         state.preview_wav.unlink(missing_ok=True)

@@ -79,6 +79,67 @@ def test_walk_through_the_screen(page):
     expect(page.locator("#summary")).to_contain_text("3 of 4 lines kept")
     rows.nth(3).get_by_role("button", name="Bring back").click()
     expect(page.locator("#summary")).to_contain_text("4 of 4 lines kept")
+    rows.nth(1).get_by_text("Hide other takes").click()
+
+    # ---- the clip timeline ----
+    clips = page.locator("#track .clip")
+    expect(clips).to_have_count(4)
+    page.evaluate("for (const v of document.querySelectorAll('video')) v.playbackRate = 4")
+
+    def played_while(button):
+        page.evaluate("window.__played = []")
+        button.click()
+        expect(button).to_contain_text("Stop")
+        expect(button).not_to_contain_text("Stop", timeout=30_000)
+        return page.evaluate("window.__played"), page.evaluate("state.plan.pieces")
+
+    # "Play all" plays every clip and nothing that was cut
+    samples, pieces = played_while(page.locator("#play-all"))
+    assert len(samples) > 20
+    for t in samples:
+        assert any(p["start"] - 0.02 <= t <= p["end"] + 0.15 for p in pieces), (t, pieces)
+    for p in pieces:
+        assert any(p["start"] <= t <= p["end"] for t in samples), p
+
+    # choose a clip: its line is highlighted in the list
+    clips.nth(1).click()
+    expect(page.locator("#clip-name")).to_contain_text("Clip 2")
+    expect(rows.nth(1)).to_have_class(re.compile("picked"))
+    snap(page, "5-timeline")
+
+    # "Hear this pause": the end of clip 2 and the start of clip 3, nothing else
+    samples, pieces = played_while(page.locator("#hear-gap"))
+    a, b = pieces[1], pieces[2]
+    for t in samples:
+        assert (a["end"] - 2.05 <= t <= a["end"] + 0.15) or (b["start"] - 0.02 <= t <= b["start"] + 2.15), t
+    assert any(t > b["start"] for t in samples) and any(t < a["end"] for t in samples)
+
+    # delete the chosen clip, then undo
+    page.get_by_role("button", name="Delete this clip").click()
+    expect(clips).to_have_count(3)
+    expect(rows.nth(1)).to_have_class(re.compile("removed"))
+    expect(page.locator("#summary")).to_contain_text("3 of 4 lines kept")
+    page.get_by_role("button", name="Undo delete").click()
+    expect(clips).to_have_count(4)
+    expect(page.locator("#summary")).to_contain_text("4 of 4 lines kept")
+    # the Delete key works too
+    clips.nth(3).click()
+    page.keyboard.press("Delete")
+    expect(clips).to_have_count(3)
+    page.keyboard.press("Control+z")
+    expect(clips).to_have_count(4)
+    # right-click a clip: a small menu with Delete, then the Undo message brings it back
+    clips.nth(2).click(button="right")
+    expect(page.locator("#ctx")).to_be_visible()
+    snap(page, "5b-right-click")
+    page.locator("#ctx").get_by_text("Delete this clip").click()
+    expect(page.locator("#ctx")).to_be_hidden()
+    expect(clips).to_have_count(3)
+    expect(page.locator("#toast")).to_contain_text("Clip 3 deleted")
+    snap(page, "5c-deleted")
+    page.locator("#toast-undo").click()
+    expect(clips).to_have_count(4)
+    expect(page.locator("#toast")).to_be_hidden()
 
     # a longer pause makes the finished video longer
     before = page.locator("#summary").inner_text()
@@ -89,10 +150,10 @@ def test_walk_through_the_screen(page):
     expect(page.locator("#summary")).not_to_have_text(before)
 
     # export with the slight zoom
-    page.get_by_label("Slight zoom on every other piece").check()
+    page.get_by_label("Slight zoom on every other clip").check()
     page.get_by_role("button", name="Export finished video").click()
     expect(page.get_by_text("Done!")).to_be_visible(timeout=120_000)
-    snap(page, "5-done")
+    snap(page, "6-done")
     out = page.video_path.with_name("My recording - cut.mp4")
     assert out.exists()
     assert media.probe(out)["duration"] > 10
