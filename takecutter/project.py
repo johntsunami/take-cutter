@@ -28,7 +28,7 @@ class Project:
         say("Opening the video…", 0.0)
         self.info = media.probe(self.path)
         say("Reading the sound…", 0.02)
-        self.audio = media.load_audio(self.path)
+        self.audio = media.load_audio(self.path, self.info["audio_index"])
         self.db = media.loudness(self.audio)
         say("Loading the listening model…", 0.05)
         transcribe.model()

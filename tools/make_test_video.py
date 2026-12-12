@@ -113,6 +113,40 @@ def build(out_mp4: Path, script: list = SCRIPT) -> dict:
     return info
 
 
+def _ffmpeg(*args):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *args], check=True)
+
+
+HDR_PICTURE = ("testsrc2=size=1920x1080:rate=30,format=yuv420p10le,"
+               "setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc")
+HEVC_10BIT = ["-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1",
+              "-x265-params", "log-level=error", "-color_primaries", "bt2020",
+              "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc"]
+
+
+def make_variant(kind: str, base_video: Path, duration: float, folder: Path) -> Path:
+    """The same speech as base_video, in another kind of video:
+    upright (720x1280), sideways (stored 1280x720 + "turn upright" note), 4k60, hdr,
+    iphone (HEVC 10-bit HDR, stored sideways with a "turn upright" note, .mov - like an iPhone)."""
+    out = folder / f"{kind}.{'mov' if kind in ('hdr', 'iphone') else 'mp4'}"
+    if kind == "sideways":
+        _ffmpeg("-display_rotation", "90", "-i", str(base_video), "-c", "copy", str(out))
+        return out
+    if kind == "iphone":
+        hdr = make_variant("hdr", base_video, duration, folder)
+        _ffmpeg("-display_rotation", "90", "-i", str(hdr), "-c", "copy", str(out))
+        return out
+    src, enc = {
+        "upright": ("testsrc=size=720x1280:rate=30", ["-c:v", "libx264", "-pix_fmt", "yuv420p"]),
+        "4k60": ("testsrc=size=3840x2160:rate=60", ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]),
+        "hdr": (HDR_PICTURE, HEVC_10BIT),
+    }[kind]
+    src = src.replace(":rate=", f":duration={duration:.3f}:rate=")
+    _ffmpeg("-f", "lavfi", "-i", src, "-i", str(base_video),
+            "-map", "0:v", "-map", "1:a", *enc, "-c:a", "copy", "-shortest", str(out))
+    return out
+
+
 if __name__ == "__main__":
     target = Path(sys.argv[1] if len(sys.argv) > 1 else "out/test_take.mp4")
     quick = len(sys.argv) > 2 and sys.argv[2] == "quick"

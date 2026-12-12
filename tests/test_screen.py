@@ -14,24 +14,30 @@ SHOTS = ROOT / "out" / "screens"
 
 playwright = pytest.importorskip("playwright.sync_api")
 
-from make_test_video import build  # noqa: E402
+from make_test_video import build, make_variant  # noqa: E402
 from takecutter import app, media  # noqa: E402
 
 
 @pytest.fixture(scope="module")
-def page(tmp_path_factory):
+def browser():
+    with playwright.sync_playwright() as p:
+        b = p.chromium.launch(channel="msedge")
+        yield b
+        b.close()
+
+
+@pytest.fixture(scope="module")
+def page(browser, tmp_path_factory):
     SHOTS.mkdir(parents=True, exist_ok=True)
     folder = tmp_path_factory.mktemp("screen")
     video = folder / "My recording.mp4"
     build(video)
     url = app.serve_for_test()
-    with playwright.sync_playwright() as p:
-        browser = p.chromium.launch(channel="msedge")
-        pg = browser.new_page(viewport={"width": 1280, "height": 860}, device_scale_factor=2)
-        pg.goto(url)
-        pg.video_path = video
-        yield pg
-        browser.close()
+    pg = browser.new_page(viewport={"width": 1280, "height": 860}, device_scale_factor=2)
+    pg.goto(url)
+    pg.video_path = video
+    yield pg
+    pg.close()
 
 
 def snap(page, name):
@@ -157,3 +163,41 @@ def test_walk_through_the_screen(page):
     out = page.video_path.with_name("My recording - cut.mp4")
     assert out.exists()
     assert media.probe(out)["duration"] > 10
+
+
+def test_iphone_video_gets_a_preview_picture(page, tmp_path):
+    """iPhone HEVC video. On a PC that can show it (like this one, with Microsoft's HEVC add-on),
+    the window plays the original. On a PC that can't, the app plays the sound at first, then
+    switches to a small preview copy by itself. Either way the export uses the original."""
+    base = tmp_path / "base.mp4"
+    info = build(base)
+    iphone = make_variant("iphone", base, info["duration"], tmp_path)
+    expect = playwright.expect
+
+    def open_video():
+        page.reload()  # one page only: a second open page would take the app's messages
+        page.evaluate("p => TC.fileChosen(p)", str(iphone))
+        expect(page.locator("#review")).to_be_visible(timeout=180_000)
+
+    # 1) this PC: whatever it can do, the picture must show, upright
+    open_video()
+    page.wait_for_function("['original', 'ready'].includes(state.preview) && $('video').readyState >= 2",
+                           timeout=60_000)
+    assert page.evaluate("$('video').videoWidth < $('video').videoHeight")
+
+    # 2) pretend this PC can't play HEVC: the original video is refused
+    page.route(re.compile(r"/video\?"), lambda route: route.abort())
+    open_video()
+    page.wait_for_function("$('video').src.includes('preview.mp4') && $('video').readyState >= 2",
+                           timeout=90_000)
+    assert page.evaluate("state.preview") == "ready"
+    assert page.evaluate("[$('video').videoWidth, $('video').videoHeight]") == [540, 960]
+    expect(page.locator("#audio-note")).to_be_hidden()
+    expect(page.locator("#screenbox")).to_be_visible()
+    page.screenshot(path=str(SHOTS / "7-iphone.png"))
+    page.unroute(re.compile(r"/video\?"))
+
+    page.get_by_role("button", name="Export finished video").click()
+    expect(page.get_by_text("Done!")).to_be_visible(timeout=180_000)
+    out = media.probe(iphone.with_name("iphone - cut.mov"))
+    assert out["vcodec"] == "hevc" and out["hdr"] and (out["width"], out["height"]) == (1080, 1920)

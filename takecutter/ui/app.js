@@ -95,12 +95,40 @@ function playSegments(segs, btn, onSeg) {
   };
   requestAnimationFrame(tick);
 }
-function onMediaError() {
-  // e.g. some iPhone videos can't be shown in this window; fall back to the sound only
-  if (!state.data || state.useAudio) return;
+// Can the window show this video? (Many PCs can't show iPhone HEVC videos.) If not, play the
+// sound for now and ask for a small preview copy, which replaces it when it's ready.
+function audioOnly(text) {
+  stopPlaying();
   state.useAudio = true;
   $("screenbox").hidden = true;
   $("audio-note").hidden = false;
+  $("audio-note").textContent = text;
+}
+function needPreview() {
+  if (state.preview === "making" || state.preview === "ready") return;
+  state.preview = "making";
+  api().make_preview();
+  if (state.data) audioOnly("Getting the picture ready… You can already listen and edit.");
+}
+function checkPlayable() {
+  state.preview = "checking";
+  const v = $("video");
+  const done = (ok) => {
+    clearTimeout(timer);
+    v.removeEventListener("loadeddata", yes);
+    v.removeEventListener("error", no);
+    if (state.preview !== "checking") return;
+    if (ok) state.preview = "original"; else needPreview();
+  };
+  const yes = () => done(v.videoWidth > 0);
+  const no = () => done(false);
+  const timer = setTimeout(no, 8000);
+  v.addEventListener("loadeddata", yes);
+  v.addEventListener("error", no);
+  v.src = `video?t=${Date.now()}`;
+}
+function onMediaError() {
+  if (state.data && state.preview === "original") { state.preview = null; needPreview(); }
 }
 $("video").addEventListener("error", onMediaError);
 $("video").addEventListener("loadedmetadata", () => {
@@ -349,6 +377,7 @@ window.TC = {
     $("work-pct").textContent = "0%";
     show("working");
     api().start(path, $("script").value);
+    checkPlayable();
   },
   progress(msg, frac) {
     $("work-msg").textContent = msg;
@@ -362,12 +391,17 @@ window.TC = {
       state.sel[l.id] = { kept: true, take: l.chosen };
       state.defaults[l.id] = { kept: true, take: l.chosen };
     }
-    state.useAudio = false;
-    $("screenbox").hidden = false;
-    $("audio-note").hidden = true;
     const stamp = `?t=${Date.now()}`;
-    for (const id of ["video", "video2"]) $(id).src = "video" + stamp;
     for (const id of ["audio", "audio2"]) $(id).src = "audio.wav" + stamp;
+    if (state.preview === "making") {
+      audioOnly("Getting the picture ready… You can already listen and edit.");
+    } else {
+      state.useAudio = false;
+      $("screenbox").hidden = false;
+      $("audio-note").hidden = true;
+      const src = state.preview === "ready" ? "preview.mp4" : "video";
+      for (const id of ["video", "video2"]) $(id).src = src + stamp;
+    }
     const dot = data.name.lastIndexOf(".");
     $("export-hint").textContent =
       `When you're happy, press “Export finished video” at the top right. It's saved next to your original as “${data.name.slice(0, dot)} - cut${data.name.slice(dot)}”. Your original is never changed.`;
@@ -380,6 +414,25 @@ window.TC = {
   error(msg) {
     if (!state.data) show("start");
     dialog("Something went wrong", msg, [["OK", closeDialog, true]]);
+  },
+  previewProgress(frac) {
+    if (state.data && state.useAudio) {
+      $("audio-note").textContent = `Getting the picture ready… ${Math.round(frac * 100)}%. You can already listen and edit.`;
+    }
+  },
+  previewReady() {
+    state.preview = "ready";
+    if (!state.data) return; // still listening: loaded() will use the copy
+    stopPlaying();
+    state.useAudio = false;
+    const stamp = `?t=${Date.now()}`;
+    for (const id of ["video", "video2"]) $(id).src = "preview.mp4" + stamp;
+    $("screenbox").hidden = false;
+    $("audio-note").hidden = true;
+  },
+  previewFailed() {
+    state.preview = "failed";
+    if (state.data) audioOnly("This video can't be shown here, so you'll only hear the sound. The export is not affected.");
   },
   exportProgress(frac) {
     dialog("Making your finished video…", `${Math.round(frac * 100)}%`, [], frac);

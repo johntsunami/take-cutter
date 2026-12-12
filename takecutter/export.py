@@ -54,7 +54,7 @@ def filter_graph(pieces: list[dict], info: dict, zoom_every_other: bool) -> str:
     w, h = info["width"] // 2 * 2, info["height"] // 2 * 2
     sar = info["sar"].replace(":", "/")
     parts = [f"[0:v:0]split={n}" + "".join(f"[v{i}]" for i in range(n)),
-             f"[0:a:0]asplit={n}" + "".join(f"[a{i}]" for i in range(n))]
+             f"[0:a:{info.get('audio_index', 0)}]asplit={n}" + "".join(f"[a{i}]" for i in range(n))]
     for i, p in enumerate(pieces):
         v = f"[v{i}]trim=start={p['start']:.4f}:end={p['end']:.4f},setpts=PTS-STARTPTS"
         if zoom_every_other and i % 2 == 1:

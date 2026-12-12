@@ -16,7 +16,7 @@ import webview
 from webview.dom import DOMEventHandler
 
 from . import export as exporter
-from .media import app_root, write_preview_wav
+from .media import app_root, make_preview, probe, write_preview_wav
 from .project import Project
 
 UI = app_root() / "takecutter" / "ui"
@@ -29,6 +29,9 @@ class State:
     project: Project | None = None
     preview_wav: Path | None = None
     last_export: Path | None = None
+    current: Path | None = None        # the video being worked on
+    preview: Path | None = None        # small copy for the window, if the original won't play there
+    preview_started = False
     busy = False
 
 
@@ -53,8 +56,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.path.startswith(prefix):
             return self.send_error(404)
         name = self.path[len(prefix):].split("?")[0] or "index.html"
-        if name == "video" and state.project:
-            return self._send_file(state.project.path, "video/mp4")
+        if name == "video" and state.current:
+            return self._send_file(state.current, "video/mp4")
+        if name == "preview.mp4" and state.preview:
+            return self._send_file(state.preview, "video/mp4")
         if name == "audio.wav" and state.preview_wav:
             return self._send_file(state.preview_wav, "audio/wav")
         files = {p.name: p for p in UI.iterdir()}
@@ -134,6 +139,7 @@ class Api:
             js("error", "Please choose an .mp4 or .mov video.")
             return
         state.busy = True
+        state.current, state.preview, state.preview_started = Path(path), None, False
 
         def work():
             try:
@@ -148,6 +154,26 @@ class Api:
                 js("error", friendly(e))
             finally:
                 state.busy = False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def make_preview(self):
+        """The window can't show this video (e.g. iPhone HEVC): make a small copy just for previewing."""
+        if state.preview_started or not state.current:
+            return
+        state.preview_started = True
+        source = state.current
+
+        def work():
+            try:
+                target = Path(tempfile.gettempdir()) / f"takecutter-preview-{os.getpid()}.mp4"
+                make_preview(source, probe(source), target, lambda f: js("previewProgress", f))
+                if state.current == source:
+                    state.preview = target
+                    js("previewReady")
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                js("previewFailed", str(e))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -286,8 +312,9 @@ def main():
     if tray:
         tray.stop()
     server.shutdown()
-    if state.preview_wav:
-        state.preview_wav.unlink(missing_ok=True)
+    for temp in (state.preview_wav, state.preview):
+        if temp:
+            temp.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
