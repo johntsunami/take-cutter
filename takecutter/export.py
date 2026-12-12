@@ -1,0 +1,75 @@
+"""Make the finished video from the kept pieces. The original file is only read."""
+from __future__ import annotations
+
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Callable
+
+from .media import NO_WINDOW, tool
+
+ZOOM = 1.08  # "slight zoom": every other piece is shown 8% closer
+
+
+def output_path(source: Path) -> Path:
+    candidate = source.with_name(f"{source.stem} - cut{source.suffix}")
+    n = 2
+    while candidate.exists():
+        candidate = source.with_name(f"{source.stem} - cut ({n}){source.suffix}")
+        n += 1
+    return candidate
+
+
+def filter_graph(pieces: list[dict], info: dict, zoom_every_other: bool) -> str:
+    n = len(pieces)
+    w, h = info["width"] // 2 * 2, info["height"] // 2 * 2
+    sar = info["sar"].replace(":", "/")
+    parts = [f"[0:v:0]split={n}" + "".join(f"[v{i}]" for i in range(n)),
+             f"[0:a:0]asplit={n}" + "".join(f"[a{i}]" for i in range(n))]
+    for i, p in enumerate(pieces):
+        v = f"[v{i}]trim=start={p['start']:.4f}:end={p['end']:.4f},setpts=PTS-STARTPTS"
+        if zoom_every_other and i % 2 == 1:
+            v += f",crop=iw/{ZOOM}:ih/{ZOOM},scale={w}:{h},setsar={sar}"
+        elif (w, h) != (info["width"], info["height"]):
+            v += f",scale={w}:{h},setsar={sar}"
+        parts.append(v + f"[vo{i}]")
+        parts.append(f"[a{i}]atrim=start={p['start']:.4f}:end={p['end']:.4f},asetpts=PTS-STARTPTS[ao{i}]")
+    parts.append("".join(f"[vo{i}][ao{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[outv][outa]")
+    return ";\n".join(parts)
+
+
+def export(source: str | Path, pieces: list[dict], info: dict, zoom_every_other: bool = False,
+           progress: Callable[[float], None] | None = None, target: Path | None = None) -> Path:
+    source = Path(source)
+    if not pieces:
+        raise RuntimeError("Nothing is kept, so there is nothing to export.")
+    target = target or output_path(source)
+    if target.resolve() == source.resolve():
+        raise RuntimeError("Refusing to write over the original video.")
+    total = sum(p["end"] - p["start"] for p in pieces)
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "pieces.txt"
+        script.write_text(filter_graph(pieces, info, zoom_every_other), encoding="utf-8")
+        cmd = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-nostats",
+               "-i", str(source), "-/filter_complex", str(script),
+               "-map", "[outv]", "-map", "[outa]",
+               # very high quality: looks the same as the original
+               "-c:v", "libx264", "-crf", "17", "-preset", "medium", "-pix_fmt", "yuv420p",
+               "-c:a", "aac", "-b:a", "256k",
+               "-map_metadata", "0", "-movflags", "+faststart",
+               "-progress", "pipe:1", str(target)]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                creationflags=NO_WINDOW)
+        for line in proc.stdout:
+            if line.startswith("out_time_us=") and progress and total:
+                try:
+                    progress(min(0.99, int(line.split("=")[1]) / 1e6 / total))
+                except ValueError:
+                    pass
+        err = proc.stderr.read()
+        if proc.wait() != 0:
+            target.unlink(missing_ok=True)
+            raise RuntimeError("Making the finished video failed.\n\n" + err.strip()[-800:])
+    if progress:
+        progress(1.0)
+    return target

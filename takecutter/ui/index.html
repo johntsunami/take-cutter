@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Take Cutter</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">✂</span> Take Cutter</div>
+  <div id="filename" class="filename"></div>
+  <button id="again" class="ghost" hidden>Open another video</button>
+</header>
+
+<main>
+  <!-- 1. choose a video -->
+  <section id="start" class="screen">
+    <div id="drop" class="drop">
+      <div class="drop-big">Drag your video here</div>
+      <div class="drop-or">or</div>
+      <button id="choose" class="primary">Choose a video…</button>
+      <div class="hint">.mp4 or .mov, up to about an hour. Your video stays on this computer.</div>
+    </div>
+    <details class="script">
+      <summary>I have a script (optional)</summary>
+      <p class="hint">Paste what you meant to say. It's only used to match your lines more accurately. You don't need one.</p>
+      <textarea id="script" rows="8" placeholder="Paste your script here…"></textarea>
+    </details>
+  </section>
+
+  <!-- 2. listening -->
+  <section id="working" class="screen" hidden>
+    <div class="card center">
+      <div id="work-msg" class="work-msg">Opening the video…</div>
+      <div class="bar"><div id="work-bar"></div></div>
+      <div id="work-pct" class="pct">0%</div>
+      <p class="hint">This all happens on your computer. An hour of video can take 5 to 15 minutes.</p>
+    </div>
+  </section>
+
+  <!-- 3. review -->
+  <section id="review" class="screen" hidden>
+    <aside class="side">
+      <div class="player">
+        <video id="video" preload="auto"></video>
+        <audio id="audio" preload="auto"></audio>
+        <div id="audio-note" class="hint" hidden>This video can't be shown here, so you'll only hear the sound. The export is not affected.</div>
+      </div>
+
+      <div class="card">
+        <label class="setting">
+          <span>Breathing room before and after each line</span>
+          <span class="slider-row"><input id="pad" type="range" min="0.1" max="1" step="0.05" value="0.3"><b id="pad-val">0.3 s</b></span>
+        </label>
+
+        <div class="setting">
+          <span>Between pieces, the picture jumps a little. How should that look?</span>
+          <label class="radio"><input type="radio" name="jump" value="none" checked> Leave as is</label>
+          <label class="radio"><input type="radio" name="jump" value="zoom"> Slight zoom on every other piece</label>
+        </div>
+
+        <div class="summary" id="summary"></div>
+        <button id="export" class="primary wide">Export finished video</button>
+        <p class="hint" id="export-hint"></p>
+      </div>
+    </aside>
+
+    <div class="list-wrap">
+      <div class="list-head">
+        <h2>Your lines</h2>
+        <p class="hint">One row for each line that's kept. Press ▶ to hear it. Rows marked <span class="badge check">Please check</span> are ones the app wasn't sure about.</p>
+      </div>
+      <ol id="lines" class="lines"></ol>
+    </div>
+  </section>
+</main>
+
+<!-- export progress / done / errors -->
+<div id="overlay" class="overlay" hidden>
+  <div class="card center dialog">
+    <div id="ov-msg" class="work-msg"></div>
+    <div id="ov-barwrap" class="bar"><div id="ov-bar"></div></div>
+    <div id="ov-text" class="ov-text"></div>
+    <div id="ov-buttons" class="buttons"></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,225 @@
+"""The Take Cutter window."""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import webview
+from webview.dom import DOMEventHandler
+
+from .media import app_root, write_preview_wav
+from .project import Project
+
+UI = app_root() / "takecutter" / "ui"
+VIDEO_TYPES = {".mp4", ".mov", ".m4v"}
+TOKEN = secrets.token_urlsafe(16)  # only this window can fetch the video from the little local server
+
+
+class State:
+    project: Project | None = None
+    preview_wav: Path | None = None
+    busy = False
+
+
+state = State()
+window: webview.Window | None = None
+test_events: list | None = None  # only used by the automatic screen test (no real window)
+
+
+def js(fn: str, *args) -> None:
+    if window:
+        window.evaluate_js(f"TC.{fn}(" + ",".join(json.dumps(a) for a in args) + ")")
+    elif test_events is not None:
+        test_events.append([fn, list(args)])
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):  # keep quiet
+        pass
+
+    def do_GET(self):
+        prefix = f"/{TOKEN}/"
+        if not self.path.startswith(prefix):
+            return self.send_error(404)
+        name = self.path[len(prefix):].split("?")[0] or "index.html"
+        if name == "video" and state.project:
+            return self._send_file(state.project.path, "video/mp4")
+        if name == "audio.wav" and state.preview_wav:
+            return self._send_file(state.preview_wav, "audio/wav")
+        files = {p.name: p for p in UI.iterdir()}
+        if name in files:
+            kind = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}.get(files[name].suffix)
+            return self._send_file(files[name], (kind or "application/octet-stream") + "; charset=utf-8")
+        if name == "events" and test_events is not None:
+            events = test_events[:]
+            del test_events[: len(events)]
+            return self._send_json(events)
+        self.send_error(404)
+
+    def do_POST(self):
+        # the automatic screen test calls the same functions the window does
+        prefix = f"/{TOKEN}/api/"
+        if test_events is None or not self.path.startswith(prefix):
+            return self.send_error(404)
+        args = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"[]")
+        self._send_json(getattr(Api(), self.path[len(prefix):])(*args))
+
+    def _send_json(self, value):
+        body = json.dumps(value).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_file(self, path: Path, kind: str):
+        size = path.stat().st_size
+        start, end = 0, size - 1
+        rng = self.headers.get("Range")
+        if rng and rng.startswith("bytes="):
+            a, _, b = rng[6:].split(",")[0].partition("-")
+            start = int(a) if a else max(0, size - int(b))
+            end = int(b) if a and b else size - 1
+            end = min(end, size - 1)
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        else:
+            self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (ConnectionError, OSError):
+            pass  # the player stopped reading; that's normal when seeking
+
+
+def friendly(err: Exception) -> str:
+    traceback.print_exc()
+    return str(err) if isinstance(err, RuntimeError) else f"Something went wrong: {err}"
+
+
+class Api:
+    def pick_file(self):
+        result = window.create_file_dialog(
+            webview.FileDialog.OPEN, allow_multiple=False,
+            file_types=("Videos (*.mp4;*.mov;*.m4v)", "All files (*.*)"))
+        return result[0] if result else None
+
+    def start(self, path: str, script: str = ""):
+        if state.busy:
+            return
+        if Path(path).suffix.lower() not in VIDEO_TYPES:
+            js("error", "Please choose an .mp4 or .mov video.")
+            return
+        state.busy = True
+
+        def work():
+            try:
+                project = Project(path)
+                project.analyse(script or None, lambda msg, frac: js("progress", msg, frac))
+                wav = Path(tempfile.gettempdir()) / f"takecutter-preview-{os.getpid()}.wav"
+                write_preview_wav(project.audio, wav)
+                project.audio = None  # free memory; the loudness map is enough from here on
+                state.project, state.preview_wav = project, wav
+                js("loaded", project.to_json())
+            except Exception as e:  # noqa: BLE001
+                js("error", friendly(e))
+            finally:
+                state.busy = False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def plan(self, selection: dict, padding: float):
+        pieces = state.project.pieces(selection, float(padding))
+        return {"pieces": pieces, "total": sum(p["end"] - p["start"] for p in pieces)}
+
+    def take_range(self, line: int, take: int, padding: float):
+        return state.project.take_range(int(line), int(take), float(padding))
+
+    def export(self, selection: dict, padding: float, zoom: bool):
+        if state.busy or not state.project:
+            return
+        state.busy = True
+
+        def work():
+            try:
+                out = state.project.export(selection, float(padding), bool(zoom),
+                                           lambda frac: js("exportProgress", frac))
+                js("exported", str(out))
+            except Exception as e:  # noqa: BLE001
+                js("error", friendly(e))
+            finally:
+                state.busy = False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_in_folder(self, path: str):
+        subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+
+    def open_file(self, path: str):
+        os.startfile(os.path.normpath(path))  # noqa: S606 - opens the user's own exported video
+
+
+def on_loaded(win: webview.Window):
+    def on_drop(e):
+        files = e.get("dataTransfer", {}).get("files", [])
+        path = files[0].get("pywebviewFullPath") if files else None
+        if path:
+            js("fileChosen", path)
+        else:
+            js("error", "That didn't look like a video file. Try the Choose a video button instead.")
+
+    doc = win.dom.document
+    doc.events.dragenter += DOMEventHandler(lambda e: None, True, True)
+    doc.events.dragover += DOMEventHandler(lambda e: None, True, True, debounce=500)
+    doc.events.drop += DOMEventHandler(on_drop, True, True)
+    if len(sys.argv) > 1 and Path(sys.argv[1]).is_file():  # "Open with Take Cutter"
+        js("fileChosen", str(Path(sys.argv[1]).resolve()))
+
+
+def serve() -> tuple[ThreadingHTTPServer, str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}/{TOKEN}/"
+
+
+def serve_for_test() -> str:
+    """Serve the screen to an ordinary browser, for the automatic screen test."""
+    global test_events
+    test_events = []
+    return serve()[1] + "?test"
+
+
+def main():
+    global window
+    server, url = serve()
+    window = webview.create_window("Take Cutter", url, js_api=Api(), width=1180, height=820,
+                                   min_size=(900, 640), background_color="#f6f4ef")
+    window.events.loaded += lambda: on_loaded(window)
+    webview.start()
+    server.shutdown()
+    if state.preview_wav:
+        state.preview_wav.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()
