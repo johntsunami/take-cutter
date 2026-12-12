@@ -332,11 +332,21 @@ def self_check(video: str, report: str) -> None:
     try:
         project = Project(video)
         project.analyse()
-        out = project.export(project.default_selection(), 0.5, True,
-                             target=Path(report).with_suffix(".mp4"))
+        sel = project.default_selection()
+        base = project.pieces(sel, 0.5)
+        # aim at the middle if no face is seen, so every look really gets drawn
+        mix = looks.mix([p["end"] - p["start"] for p in base], 0)
+        clip_looks = {p["key"]: {"look": n, "face": [0.5, 0.4]} for p, n in zip(base, mix)}
+        options = {"looks": clip_looks, "voice": True, "upright": True,
+                   "captions": {"on": True, "style": "pop", "font": "Anton"}}
+        out = project.export(sel, 0.5, options, target=Path(report).with_suffix(".mp4"))
+        upright = out.with_name(f"{out.stem} (upright){out.suffix}")
         result = {"ok": True, "lines": [l["takes"][l["chosen"]]["text"] if l["chosen"] is not None else None
                                         for l in project.to_json()["lines"]],
-                  "export": str(out), "seconds": round(time.time() - t0, 1)}
+                  "export": str(out), "upright": str(upright) if upright.exists() else None,
+                  "srt": out.with_suffix(".srt").exists(), "faces_found": len(project.faces),
+                  "fonts": sorted(captions.font_metrics()), "looks": mix,
+                  "seconds": round(time.time() - t0, 1)}
     except Exception:  # noqa: BLE001
         result = {"ok": False, "error": traceback.format_exc()}
     Path(report).write_text(json.dumps(result, indent=1), encoding="utf-8")
