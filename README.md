@@ -15,7 +15,7 @@ You talk to the camera, glance at your notes, try a line quietly, then say it pr
 
 ## Install (the easy way)
 
-1. Go to the **[Releases page](../../releases/latest)** and download **`Take-Cutter-Setup-….exe`** (about 600 MB, because everything is included inside).
+1. Go to the **[Releases page](https://github.com/johntsunami/take-cutter/releases)** and download **`Take-Cutter-Setup-….exe`** (about 600 MB, because everything is included inside).
 2. Double-click it.
    - Windows may show a blue box saying *"Windows protected your PC"*. That's because this is a small free app without a paid publisher certificate. Click **More info**, then **Run anyway**.
 3. Click **Install**. That's it. There's nothing else to install, and no account to make.
