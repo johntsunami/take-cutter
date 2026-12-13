@@ -24,6 +24,12 @@ You'll find **Take Cutter** on your desktop and in the Start menu, with a scisso
 
 To remove it later: **Settings → Apps → Installed apps → Take Cutter → Uninstall**.
 
+### Updates
+
+From version 0.3 on, Take Cutter updates itself. When it opens, it asks GitHub whether a newer version exists (only the version list is fetched; nothing about you or your videos is sent). If there is one, a green bar says so: click **Update now** and Take Cutter downloads it (about 630 MB), checks it's the genuine file, closes, installs it, and opens again by itself in about a minute. You can also click **Check for updates** at the bottom of the start screen. Nothing installs without your click.
+
+Have version 0.1 or 0.2? Download the newest installer from the Releases page once, the usual way. After that, the button does it.
+
 ---
 
 ## How to use it
