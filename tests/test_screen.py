@@ -242,6 +242,57 @@ def test_walk_through_the_screen(page):
     page.evaluate("setTimelineExtra(0)")
     assert abs(page.locator(".timeline").bounding_box()["height"] - tall) < 2
 
+    # ---- the sound wave on the clips, and zooming the timeline ----
+    page.wait_for_function("[...document.querySelectorAll('.clip canvas.wave')].every(c => c.width > 0)")
+    assert page.locator(".clip canvas.wave").count() == clips.count()
+    # louder where you speak than in the pauses between lines (the wave is the real sound)
+    loud = page.evaluate("""() => {
+      const mean = (a, b) => { let s = 0, n = 0; for (let k = Math.floor(a / state.waveStep); k < b / state.waveStep; k++) { s += state.wave[k]; n++; } return s / Math.max(1, n); };
+      const t = state.data.lines.map(l => l.takes[l.chosen]);
+      const speech = t.map(x => mean(x.start + 0.2, x.end - 0.2));
+      const quiet = t.slice(1).map((x, i) => mean(t[i].end + 0.3, x.start - 0.3)).filter(v => !isNaN(v));
+      return [Math.min(...speech), Math.max(...quiet)];
+    }""")
+    assert loud[0] > loud[1] * 1.5, loud
+    # the drawing has bars in it (something was painted)
+    assert page.evaluate("""() => { const c = document.querySelector('.clip canvas.wave');
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n / (c.width * c.height); }""") > 0.05
+    fit_pps = page.evaluate("state.pxPerSec")
+    page.locator("#zoom-in").click()
+    assert abs(page.evaluate("state.pxPerSec") / fit_pps - 1.6) < 0.01
+    # Ctrl + mouse wheel zooms around the mouse: the moment under the pointer stays under it
+    c2 = clips.nth(1).bounding_box()
+    mx = c2["x"] + c2["width"] * 0.4
+    page.mouse.move(mx, c2["y"] + 20)
+    under = page.evaluate(f"xToTime({mx} - $('track').getBoundingClientRect().left + $('track').scrollLeft)")
+    page.keyboard.down("Control")
+    page.mouse.wheel(0, -600)
+    page.keyboard.up("Control")
+    page.wait_for_timeout(200)
+    assert page.evaluate("state.zoom") > 2.5
+    after = page.evaluate(f"xToTime({mx} - $('track').getBoundingClientRect().left + $('track').scrollLeft)")
+    assert abs(after - under) < 0.05, (under, after)
+    snap(page, "5e3-sound-wave-zoomed")
+    # trimming while zoomed in: the edge moves by pixels / (pixels per second)
+    page.evaluate("setZoom(4)")
+    page.evaluate("$('track').scrollLeft = 0")
+    start0 = page.evaluate("state.plan.pieces[0].start")
+    pps = page.evaluate("state.pxPerSec")
+    b0 = clips.nth(0).bounding_box()
+    page.mouse.move(b0["x"] + 3, b0["y"] + b0["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(b0["x"] + 3 + 80, b0["y"] + b0["height"] / 2, steps=8)
+    page.mouse.up()
+    page.wait_for_function(f"state.plan.pieces[0].start > {start0 + 0.01}")
+    moved = page.evaluate("state.plan.pieces[0].start") - start0
+    assert abs(moved - 80 / pps) < 1 / 30 + 0.01, (moved, 80 / pps)   # within a picture frame
+    page.keyboard.press("Control+z")
+    page.wait_for_function(f"state.plan.pieces[0].start === {start0}")
+    page.locator("#zoom-fit").click()
+    assert page.evaluate("state.zoom") == 1 and abs(page.evaluate("state.pxPerSec") - fit_pps) < 1e-6
+    expect(page.locator("#zoom-fit")).to_be_disabled()
+
     # ---- the red line: Play pauses and carries on where it stopped ----
     play_btn = page.locator("#play-all")
     play_btn.click()

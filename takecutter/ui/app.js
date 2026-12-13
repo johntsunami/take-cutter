@@ -7,7 +7,7 @@ const state = {
   looks: {}, mixSeed: 0, aiming: false, voice: false, matched: false, matchZoom: 1.18,
   cap: { on: false, style: "pop" }, capData: null, capSetup: null, fixes: {}, upright: false,
   plan: { pieces: [], total: 0 }, picked: new Set(), anchor: null, undo: [],
-  edits: { removed: [], splits: [] }, head: 0, pxPerSec: 40,
+  edits: { removed: [], splits: [] }, head: 0, pxPerSec: 40, zoom: 1, wave: null, waveStep: 0.02,
 };
 // How far zoomed in, t seconds into a clip. The same sums as looks.zoom_at() in Python, which the
 // export uses, so the preview shows exactly what you'll get.
@@ -306,11 +306,20 @@ function renderTimeline() {
   lane.innerHTML = "";
   const pieces = state.plan.pieces;
   const usable = Math.max(300, $("track").clientWidth - 16 - pieces.length * 6);
-  state.pxPerSec = Math.min(140, Math.max(28, usable / Math.max(1, state.plan.total)));
+  const fit = Math.min(140, Math.max(28, usable / Math.max(1, state.plan.total)));
+  state.zoom = Math.min(MAX_PPS / fit, Math.max(1, state.zoom));
+  state.pxPerSec = fit * state.zoom;
+  waveWatch.disconnect();
   pieces.forEach((p, i) => {
     const c = el("div", "clip" + (state.picked.has(i) ? " selected" : ""));
     c.dataset.clip = i;
     c.style.width = `${Math.max(64, (p.end - p.start) * state.pxPerSec)}px`;
+    if (state.wave) {
+      const cv = el("canvas", "wave");
+      cv.dataset.a = p.start; cv.dataset.b = p.end;
+      c.appendChild(cv);
+      waveWatch.observe(cv);
+    }
     c.title = p.lines.map(lineText).join(" ");
     c.appendChild(el("div", "clip-num", `${i + 1}`));
     c.appendChild(el("div", "clip-text", p.lines.map(lineText).join(" ")));
@@ -331,6 +340,9 @@ function renderTimeline() {
     lane.appendChild(c);
   });
   $("ruler").style.width = `${lane.scrollWidth}px`;
+  $("zoom-out").disabled = state.zoom <= 1.001;
+  $("zoom-fit").disabled = state.zoom <= 1.001;
+  $("zoom-in").disabled = state.pxPerSec >= MAX_PPS - 0.5;
   $("undo").disabled = !state.undo.length;
   $("undo").textContent = state.undo.length > 1 ? `↶ Undo (${state.undo.length})` : "↶ Undo";
   $("play-all").disabled = !pieces.length;
@@ -349,6 +361,76 @@ function renderTimeline() {
   showLookTools();
   placeToast();
 }
+// ---- the sound wave on each clip ----
+// Drawn only while a clip is on screen (and let go again when it scrolls away), so even an hour
+// of video zoomed right in stays quick.
+const MAX_PPS = 600;   // most zoomed in: 600 pixels for one second
+function drawWave(cv, a, b) {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (!state.wave || !w || !h || b <= a) return;
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  const scale = Math.min(1, 8192 / (w * dpr));   // very wide clips: a slightly coarser drawing
+  cv.width = Math.max(1, Math.round(w * dpr * scale));
+  cv.height = Math.round(h * dpr);
+  const g = cv.getContext("2d");
+  g.fillStyle = document.querySelector(".timeline").classList.contains("small") ? "rgba(47,111,94,.22)" : "rgba(47,111,94,.30)";
+  // big timeline: the wave sits in the lower part, under the clip's words; small timeline: full height
+  const small = document.querySelector(".timeline").classList.contains("small");
+  const W = cv.width, H = cv.height, mid = small ? H / 2 : H * 0.66, room = small ? H * 0.46 : H * 0.3;
+  const bar = Math.max(1, Math.round(2 * dpr * scale));
+  const perPx = (b - a) / W, step = state.waveStep, n = state.wave.length;
+  for (let x = 0; x < W; x += bar) {
+    const t0 = a + x * perPx, t1 = a + (x + bar) * perPx;
+    let k0 = Math.floor(t0 / step), k1 = Math.max(k0 + 1, Math.ceil(t1 / step));
+    let v = 0;
+    for (let k = Math.max(0, k0); k < Math.min(n, k1); k++) if (state.wave[k] > v) v = state.wave[k];
+    const half = Math.max(0.5, (v / 255) * room);
+    g.fillRect(x, mid - half, Math.max(1, bar - Math.max(1, Math.round(dpr * scale * 0.6))), half * 2);
+  }
+}
+const waveWatch = new IntersectionObserver((seen) => {
+  for (const e of seen) {
+    const cv = e.target;
+    if (e.isIntersecting) drawWave(cv, +cv.dataset.a, +cv.dataset.b);
+    else { cv.width = 0; cv.height = 0; }
+  }
+}, { root: $("track"), rootMargin: "0px 400px" });
+// where a time in the finished video is on the timeline (in pixels from its left end), and back
+function timeToX(T) {
+  const at = locate(T);
+  const c = at && $("lane").querySelectorAll(".clip")[at.i];
+  if (!c) return 0;
+  const d = state.plan.pieces[at.i].end - state.plan.pieces[at.i].start;
+  return c.offsetLeft + Math.min(1, Math.max(0, at.into / d)) * c.offsetWidth;
+}
+function xToTime(x) {
+  const clips = [...$("lane").querySelectorAll(".clip")];
+  const offs = offsets();
+  for (let k = 0; k < clips.length; k++) {
+    const c = clips[k], d = state.plan.pieces[k].end - state.plan.pieces[k].start;
+    if (x < c.offsetLeft) return offs[k];
+    if (x <= c.offsetLeft + c.offsetWidth) return offs[k] + d * (x - c.offsetLeft) / c.offsetWidth;
+  }
+  return state.plan.total;
+}
+// zoom the timeline in or out, keeping the time under `screenX` (or the red line) where it is
+function setZoom(z, screenX = null) {
+  const track = $("track"), r = track.getBoundingClientRect();
+  const sx = screenX === null ? timeToX(state.head) - track.scrollLeft : screenX - r.left;
+  const T = screenX === null ? state.head : xToTime(sx + track.scrollLeft);
+  state.zoom = Math.max(1, z);
+  renderTimeline();
+  track.scrollLeft = Math.max(0, timeToX(T) - sx);
+}
+$("zoom-in").onclick = () => setZoom(state.zoom * 1.6);
+$("zoom-out").onclick = () => setZoom(state.zoom / 1.6);
+$("zoom-fit").onclick = () => setZoom(1);
+$("track").addEventListener("wheel", (e) => {
+  if (!e.ctrlKey) return;   // Ctrl + mouse wheel zooms; the wheel alone scrolls as usual
+  e.preventDefault();
+  setZoom(state.zoom * Math.pow(1.0015, -e.deltaY), e.clientX);
+}, { passive: false });
+
 // ---- the red line ----
 function drawHead(scroll = false) {
   const total = state.plan.total;
@@ -395,16 +477,7 @@ function seekTo(T, scroll = true) {
 }
 function seekFromX(clientX) {
   const track = $("track");
-  const x = clientX - track.getBoundingClientRect().left + track.scrollLeft;
-  const clips = [...$("lane").querySelectorAll(".clip")];
-  const offs = offsets();
-  let T = state.plan.total;
-  for (let k = 0; k < clips.length; k++) {
-    const c = clips[k], d = state.plan.pieces[k].end - state.plan.pieces[k].start;
-    if (x < c.offsetLeft) { T = offs[k]; break; }
-    if (x <= c.offsetLeft + c.offsetWidth) { T = offs[k] + d * (x - c.offsetLeft) / c.offsetWidth; break; }
-  }
-  seekTo(T, false);
+  seekTo(xToTime(clientX - track.getBoundingClientRect().left + track.scrollLeft), false);
 }
 const seek = { on: false };
 for (const id of ["ruler", "ph-knob"]) {
@@ -487,6 +560,11 @@ function moveTrim(e) {
   trim.edge = Math.min(trim.lim[1], Math.max(trim.lim[0], trim.edge0 + d));
   const change = trim.edge - trim.edge0;
   trim.clip.style.width = `${Math.max(24, trim.w0 + (trim.side === "l" ? -change : change) * state.pxPerSec)}px`;
+  const cv = trim.clip.querySelector("canvas.wave");
+  if (cv) {   // show the sound of the new range, so you can see where the words start and stop
+    const pp = state.plan.pieces[trim.i];
+    drawWave(cv, trim.side === "l" ? trim.edge : pp.start, trim.side === "l" ? pp.end : trim.edge);
+  }
   const tip = $("trim-tip");
   const p = state.plan.pieces[trim.i];
   const len = trim.side === "l" ? p.end - trim.edge : trim.edge - p.start;
@@ -1338,6 +1416,9 @@ window.TC = {
   },
   loaded(data) {
     state.data = data;
+    state.wave = data.wave ? Uint8Array.from(atob(data.wave), (ch) => ch.charCodeAt(0)) : null;
+    state.waveStep = data.wave_step || 0.02;
+    state.zoom = 1;
     state.sel = {}; state.defaults = {}; state.open = new Set(); state.picked = new Set(); state.anchor = null; state.undo = [];
     state.edits = { removed: [], splits: [] }; state.head = 0; state.looks = {}; state.mixSeed = 0;
     state.fixes = {}; state.capData = null; state.upright = false; $("upright").checked = false;

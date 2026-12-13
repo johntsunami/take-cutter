@@ -235,3 +235,12 @@ button.playing { background: var(--accent); color: var(--accent-ink); border-col
 .update-bar #update-text { flex: 1; }
 .about { margin-top: 28px; text-align: center; color: var(--muted, #777); font-size: 14px; }
 button.link { background: none; border: none; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+
+/* sound wave on the clips, and timeline zoom */
+.clip canvas.wave { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.clip > .clip-num, .clip > .clip-text, .clip > .clip-foot { position: relative; z-index: 1; }
+.zoom-tools { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.zoom-tools .zoom-btn { border: 0; border-radius: 0; padding: 6px 11px; min-width: 34px; }
+.zoom-tools .zoom-btn + .zoom-btn { border-left: 1px solid var(--line); }
+.tl-bar #tl-hint { min-width: 0; flex: 1 1 200px; }
+.tl-bar > button, .tl-bar .tl-time { flex: none; }

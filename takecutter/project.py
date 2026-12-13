@@ -4,7 +4,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
+import base64
 import threading
+
+import numpy as np
 
 from . import captions, cuts, export, face, looks, media, saved, takes, transcribe, voice
 
@@ -79,6 +82,8 @@ class Project:
             "id": self.id,
             "reopened": self.reopened,
             "saved_edit": saved.load_edit(self.id) if self.id else None,
+            "wave": self.wave(),
+            "wave_step": self.WAVE_STEP,
             "lines": [{
                 "id": line.id,
                 "chosen": line.chosen,
@@ -86,6 +91,21 @@ class Project:
                 "takes": [{"text": tidy(t.text), "start": t.start, "end": t.end} for t in line.takes],
             } for line in self.lines],
         }
+
+    WAVE_STEP = 0.02  # seconds per point of the sound wave the timeline draws
+
+    def wave(self) -> str:
+        """How loud the sound is every 20 ms, as 0-255 (quiet room = 0, loudest speech = 255), packed
+        as base64 for the timeline. Built from the loudness the app already measured."""
+        if self.db is None or not len(self.db):
+            return ""
+        per = max(1, round(self.WAVE_STEP / media.HOP))
+        db = self.db[: len(self.db) // per * per].reshape(-1, per).max(axis=1)
+        # close to how loud it really is (not decibels, which make the gaps between words look
+        # nearly as tall as the words), a little lifted so soft words still show
+        hi = np.percentile(self.db, 99.7)
+        level = np.clip(10 ** ((db - hi) / 28), 0, 1)
+        return base64.b64encode((level * 255).round().astype(np.uint8).tobytes()).decode("ascii")
 
     def default_selection(self) -> dict[int, dict]:
         return {line.id: {"kept": True, "take": line.chosen} for line in self.lines}
