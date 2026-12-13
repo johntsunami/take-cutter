@@ -206,8 +206,9 @@ class Api:
     def looks(self):
         return looks.labels()
 
-    def mix_looks(self, durations: list, seed: int = 0, faces: list | None = None):
-        return looks.mix([float(d) for d in durations], int(seed), [bool(f) for f in faces] if faces else None)
+    def mix_looks(self, durations: list, seed: int = 0, faces: list | None = None, matched: bool = False):
+        return looks.mix([float(d) for d in durations], int(seed), [bool(f) for f in faces] if faces else None,
+                         two=bool(matched))
 
     def take_range(self, line: int, take: int, gap: float):
         return state.project.take_range(int(line), int(take), float(gap))
@@ -397,13 +398,13 @@ def self_check(video: str, report: str) -> None:
         project = Project(video)
         project.analyse()
         sel = project.default_selection()
-        base = project.pieces(sel, 0.5)
+        base = project.pieces(sel, 0.06)
         # aim at the middle if no face is seen, so every look really gets drawn
         mix = looks.mix([p["end"] - p["start"] for p in base], 0)
         clip_looks = {p["key"]: {"look": n, "face": [0.5, 0.4]} for p, n in zip(base, mix)}
         options = {"looks": clip_looks, "voice": True, "upright": True,
                    "captions": {"on": True, "style": "pop", "font": "Anton"}}
-        out = project.export(sel, 0.5, options, target=Path(report).with_suffix(".mp4"))
+        out = project.export(sel, 0.06, options, target=Path(report).with_suffix(".mp4"))
         upright = out.with_name(f"{out.stem} (upright){out.suffix}")
         result = {"ok": True, "lines": [l["takes"][l["chosen"]]["text"] if l["chosen"] is not None else None
                                         for l in project.to_json()["lines"]],

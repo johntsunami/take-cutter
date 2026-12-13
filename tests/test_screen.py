@@ -166,6 +166,31 @@ def test_walk_through_the_screen(page):
     page.mouse.move(b2["x"] + 30, b2["y"] + b2["height"] - 12, steps=8)
     page.mouse.up()
     assert picked() == [1, 2]
+    # ...or drag straight along the dotted strip above the clips (it doesn't need to touch them)
+    page.keyboard.press("Escape")
+    band = page.locator("#band").bounding_box()
+    b0, b3 = clips.nth(0).bounding_box(), clips.nth(3).bounding_box()
+    assert band["height"] >= 28 and band["y"] + band["height"] <= b0["y"]
+    page.mouse.move(b1["x"] + 20, band["y"] + band["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(b3["x"] + 10, band["y"] + band["height"] / 2, steps=8)
+    expect(page.locator("#lasso")).to_be_visible()
+    page.mouse.up()
+    assert picked() == [1, 2, 3]
+    # ...and the strip below the clips works the same
+    page.keyboard.press("Escape")
+    low = b0["y"] + b0["height"] + 4
+    page.mouse.move(b0["x"] + 10, low)
+    page.mouse.down()
+    page.mouse.move(b1["x"] + 10, low, steps=6)
+    page.mouse.up()
+    assert picked() == [0, 1]
+    page.keyboard.press("Escape")
+    page.mouse.move(b1["x"] + 12, b1["y"] + 12)
+    page.mouse.down()
+    page.mouse.move(b2["x"] + 30, b2["y"] + b2["height"] - 12, steps=8)
+    page.mouse.up()
+    assert picked() == [1, 2]
     snap(page, "5d-chosen")
     page.get_by_role("button", name="Delete 2 clips").click()
     expect(clips).to_have_count(2)
@@ -200,6 +225,22 @@ def test_walk_through_the_screen(page):
     snap(page, "5e-small-timeline")
     page.get_by_role("button", name="▴ Bigger").click()
     assert abs(page.locator(".timeline").bounding_box()["height"] - tall) < 2
+    # drag the timeline's top edge up: more room above and below the clips, remembered for next time
+    grip = page.locator("#tl-grip").bounding_box()
+    band_h = page.locator("#band").bounding_box()["height"]
+    page.mouse.move(grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2 - 120, steps=6)
+    page.mouse.up()
+    assert abs(page.locator(".timeline").bounding_box()["height"] - (tall + 120)) < 4
+    assert page.locator("#band").bounding_box()["height"] > band_h + 50
+    assert page.evaluate("localStorage.getItem('tc-timeline-extra')") == "120"
+    snap(page, "5e2-taller-timeline")
+    # it can't swallow the whole window
+    page.evaluate("setTimelineExtra(5000)")
+    assert page.locator(".side").bounding_box()["height"] >= 215
+    page.evaluate("setTimelineExtra(0)")
+    assert abs(page.locator(".timeline").bounding_box()["height"] - tall) < 2
 
     # ---- the red line: Play pauses and carries on where it stopped ----
     play_btn = page.locator("#play-all")
@@ -217,9 +258,29 @@ def test_walk_through_the_screen(page):
     play_btn.click()
     where = page.evaluate(f"locate({paused_at})")
     assert abs(page.evaluate("window.__played[0]") - where["src"]) < 0.25   # not back at the start
-    # the ⏮ button goes back to the start
+    # the ⏮ Start button goes back to the start
     page.locator("#to-start").click()
     assert page.evaluate("state.head") == 0
+    assert page.evaluate("$('track').scrollLeft") == 0
+    # the space bar plays and pauses, even right after another button was clicked
+    clips.nth(0).click()
+    page.locator("#clip-delete").focus()
+    page.keyboard.press(" ")
+    page.wait_for_function("play.segs !== null && state.head > 0.2")
+    expect(play_btn).to_contain_text("Pause")
+    page.keyboard.press(" ")
+    expect(play_btn).to_contain_text("Play")
+    expect(clips).to_have_count(4)        # the focused Delete button was not pressed
+    page.locator("#voice").focus()
+    page.keyboard.press(" ")
+    page.wait_for_function("play.segs !== null")
+    page.keyboard.press(" ")
+    assert not page.locator("#voice").is_checked()   # nor was the switch
+    page.keyboard.press("End")
+    assert abs(page.evaluate("state.head - state.plan.total")) < 1e-6
+    page.keyboard.press("Home")
+    assert page.evaluate("state.head") == 0
+    page.keyboard.press("Escape")
     # click the strip above the clips: the red line jumps there and the picture follows
     c3, ruler = clips.nth(2).bounding_box(), page.locator("#ruler").bounding_box()
     page.mouse.click(c3["x"] + c3["width"] / 2, ruler["y"] + ruler["height"] / 2)
@@ -268,16 +329,35 @@ def test_walk_through_the_screen(page):
     # ---- a bigger video ----
     small_w = page.locator("#screenbox").bounding_box()["width"]
     page.locator("#grow").click()
+    expect(page.locator("#grow")).to_have_text("⤡ Smaller video")
     assert page.locator("#screenbox").bounding_box()["width"] > small_w + 100
     snap(page, "5g-bigger-video")
     page.locator("#grow").click()
+    assert abs(page.locator("#screenbox").bounding_box()["width"] - small_w) < 2
+    # an upright phone video: Bigger makes the picture itself taller, not just the side wider
+    page.evaluate("window.__ratio = videoRatio; videoRatio = () => 9 / 16; sizeVideo()")
+    upright_h = page.locator("#screenbox").bounding_box()["height"]
+    page.locator("#grow").click()
+    big = page.locator("#screenbox").bounding_box()
+    assert big["height"] > upright_h * 1.2
+    assert abs(big["width"] / big["height"] - 9 / 16) < 0.01
+    grow = page.locator("#grow").bounding_box()   # the button stays on the video
+    assert big["x"] <= grow["x"] and grow["x"] + grow["width"] <= big["x"] + big["width"] + 1
+    assert big["y"] <= grow["y"] <= big["y"] + 40
+    snap(page, "5h-bigger-upright-video")
+    page.locator("#grow").click()
+    page.evaluate("videoRatio = window.__ratio; sizeVideo()")
 
     # a longer pause makes the finished video longer
     before = page.locator("#summary").inner_text()
-    expect(page.locator("#gap-val")).to_have_text("500 ms")
+    expect(page.locator("#gap-val")).to_have_text("60 ms")
+    expect(page.locator("#gap-note")).to_have_text("(the usual setting)")
+    page.locator("#gap").evaluate("e => { e.value = 10; e.dispatchEvent(new Event('input')); }")
+    expect(page.locator("#gap-val")).to_have_text("10 ms")
+    expect(page.locator("#gap-note")).to_contain_text("very tight")
+    page.wait_for_function("state.gap === 0.01")
     page.locator("#gap").evaluate("e => { e.value = 1200; e.dispatchEvent(new Event('input')); }")
     expect(page.locator("#gap-val")).to_have_text("1200 ms")
-    expect(page.locator("#gap-note")).to_have_text("(200% of the pause in the first version)")
     expect(page.locator("#summary")).not_to_have_text(before)
 
     # ---- camera moves ----
@@ -327,6 +407,31 @@ def test_walk_through_the_screen(page):
     page.locator("#look-zoom").evaluate("e => { e.value = 130; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }")
     page.wait_for_function("state.plan.pieces[1].look.z1 === 1.3")
     expect(clips.nth(1).locator(".clip-look")).to_have_text("🔍 Zoom 130%")
+    page.locator("#look-zoom").evaluate("e => { e.value = 200; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }")
+    page.wait_for_function("state.plan.pieces[1].look.z1 === 2")
+    # keep zooms matched: every zoomed clip gets the one close-up, and one slider moves them all
+    page.keyboard.press("Escape")
+    page.locator("#mix").click()
+    page.wait_for_function("state.plan.pieces.some(p => p.look.name !== 'none')")
+    page.locator("#matched").check()
+    page.wait_for_function("state.plan.pieces.every(p => p.look.name === 'none' || p.look.z1 === 1.18)")
+    expect(page.locator("#zoom-label")).to_have_text("Close-ups")
+    page.locator("#look-zoom").evaluate("e => { e.value = 140; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }")
+    page.wait_for_function("state.plan.pieces.every(p => p.look.name === 'none' || p.look.z1 === 1.4)")
+    page.locator("#shuffle").click()
+    page.wait_for_function("state.plan.pieces.some(p => p.look.name !== 'none')")
+    zs = page.evaluate("state.plan.pieces.map(p => p.look.z1)")
+    assert set(zs) <= {1, 1.4} and zs[0] == 1
+    assert all(not (a == b == 1.4) for a, b in zip(zs, zs[1:]))
+    snap(page, "8b2-matched-zooms")
+    # one clip back to as filmed, then to the close-up, from the list
+    clips.nth(1).click()
+    page.locator("#look-pick").select_option("none")
+    page.wait_for_function("state.plan.pieces[1].look.name === 'none'")
+    page.locator("#look-pick").select_option("match")
+    page.wait_for_function("state.plan.pieces[1].look.z1 === 1.4")
+    page.locator("#matched").uncheck()
+    expect(page.locator("#zoom-label")).to_have_text("Zoom")
     # aim: click a spot in the picture
     expect(page.locator("#face-dot")).to_be_visible()
     page.locator("#aim").click()

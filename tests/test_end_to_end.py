@@ -19,7 +19,7 @@ from takecutter import media, transcribe  # noqa: E402
 from takecutter.project import Project  # noqa: E402
 from takecutter.takes import similarity, tokens  # noqa: E402
 
-GAP = 0.5  # the default pause between sentences
+GAP = 0.06  # the default pause between sentences
 PAD = GAP / 2
 
 
@@ -46,14 +46,18 @@ def test_finds_four_lines_and_keeps_the_right_takes(recording):
     assert [len(line.takes) for line in project.lines] == [1, 3, 2, 1]
 
 
-def test_cuts_land_in_the_right_places(recording):
+@pytest.mark.parametrize("gap", [0.01, GAP, 0.5])
+def test_cuts_land_in_the_right_places(recording, gap):
     _, truth, project = recording
-    pieces = project.pieces(project.default_selection(), GAP)
+    pieces = project.pieces(project.default_selection(), gap)
+    # half the pause goes either side of a line (less a little for lining up with picture frames);
+    # at the tightest settings the cut may sit right on the first sound, but never inside it
+    breath = max(0.0, min(0.1, gap / 2) - 0.012)
     for line in truth["lines"]:
         covered = sum(overlap(p["start"], p["end"], line["start"], line["end"]) for p in pieces)
         if line["keep"]:
-            # the whole line is in, with at least a little breath either side
-            assert any(p["start"] <= line["start"] - 0.1 and p["end"] >= line["end"] + 0.1
+            # the whole line is in, with its share of breath either side (even at the tightest setting)
+            assert any(p["start"] <= line["start"] - breath and p["end"] >= line["end"] + breath
                        for p in pieces), (line, pieces)
         else:
             assert covered == 0, (line, pieces)
@@ -64,7 +68,7 @@ def test_cuts_land_in_the_right_places(recording):
     # the long silences are gone: only speech plus breathing room is left
     speech = sum(l["end"] - l["start"] for l in truth["lines"] if l["keep"])
     total = sum(p["end"] - p["start"] for p in pieces)
-    assert speech < total < speech + 4 * (2 * PAD + 0.15), (speech, total)
+    assert speech < total < speech + 4 * (gap + 0.15), (speech, total)
 
 
 @pytest.mark.parametrize("gap_ms", [60, 300, 500, 800, 1200])

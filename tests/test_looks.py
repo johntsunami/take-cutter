@@ -1,5 +1,6 @@
 """Camera moves: the export zooms exactly as looks.zoom_at() says (which the preview also uses),
 aimed at the face, smoothly, with no black edges."""
+import re
 import subprocess
 
 import numpy as np
@@ -98,3 +99,24 @@ def test_mix_leaves_clips_without_a_face_as_filmed():
     got = looks.mix([3] * 7, seed=3, faces=faces)
     assert all(g == "none" for g, f in zip(got, faces) if not f)
     assert any(g != "none" for g in got)
+
+
+def test_matched_mix_uses_only_wide_and_one_close_up():
+    for seed in range(6):
+        got = looks.mix([3, 2, 7, 4, 1.5, 5, 3, 8, 2, 4, 6, 3], seed=seed, two=True)
+        assert set(got) <= {"none", "close"} and got[0] == "none"
+        assert "close" in got
+        assert not any(a == b == "close" for a, b in zip(got, got[1:]))            # never two close-ups in a row
+        assert not any(a == b == c == "none" for a, b, c in zip(got, got[1:], got[2:]))  # wide at most twice
+    faces = [True, False, True, False, True]
+    got = looks.mix([3] * 5, seed=1, faces=faces, two=True)
+    assert all(g == "none" for g, f in zip(got, faces) if not f)
+
+
+def test_zoom_goes_up_to_200_percent_without_black_edges():
+    spec = looks.resolve({"look": "custom", "zoom": 2.0}, (0.9, 0.1), 3.0, False)
+    assert spec["z1"] == 2.0 and spec["label"] == "Zoom 200%"
+    assert looks.resolve({"look": "custom", "zoom": 3.0}, None, 3.0, False)["z1"] == 2.0   # no further than 200%
+    f = looks.filter(spec, 1920, 1080, 30)
+    w, h, x, y = (float(v) for v in re.findall(r"[whxy]=([\d.]+)", f)[:4])
+    assert (w, h) == (960, 540) and 0 <= x <= 1920 - w and 0 <= y <= 1080 - h

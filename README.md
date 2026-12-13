@@ -43,16 +43,16 @@ Have version 0.1 or 0.2? Download the newest installer from the Releases page on
    - **Other takes** lets you pick a different take of that line instead.
    - **Remove** drops a line, and **Bring back** returns it.
 4. **Use the clip timeline** at the bottom. Each block is one clip of your finished video.
-   - **Play all** (or the Space bar) previews the whole finished video without exporting.
+   - **▶ Play** (or the space bar, whatever you clicked last) plays and pauses the finished video without exporting. **⏮ Start** (or the Home key) goes back to the beginning.
    - Click a clip and press **Delete**, or right-click it and choose **Delete**. The clips either side join up.
    - Made a mistake? Click **Undo** (or press Ctrl+Z).
-5. **Choose the pause between sentences** with the slider, and press **▶ Hear this pause** to try it. Short pauses in the middle of a sentence are left alone; a silence longer than about a second is shortened too.
-6. **Fine-tune on the timeline at the bottom.** Drag a clip's left or right edge to trim dead space. The red line shows where you are: click the strip above the clips (or drag the red line) to move it, press **▶ Play** / **⏸ Pause** to watch from there, and press **✂ Split here** (or **S**) to cut a clip in two, so you can delete one part. Ctrl+click or drag a box to choose several clips. Everything can be undone (Ctrl+Z).
-7. **Camera moves (optional).** Press **✨ Mix for me** and every clip gets a zoom or a slow push-in aimed at your face, with variety, like a pro edit (**🔀 Shuffle** for a different mix). Or choose clips on the timeline and pick a look, or set your own zoom with the slider. **🎯 Aim at my face** lets you click where the zooms should aim if the app guessed wrong. **Reset all** puts everything back as filmed.
+5. **Choose the pause between sentences** with the slider (60 ms is the usual setting; it goes down to 10 ms for very tight cuts), and press **▶ Hear this pause** to try it. Short pauses in the middle of a sentence are left alone; a silence longer than about a second is shortened too.
+6. **Fine-tune on the timeline at the bottom.** Drag a clip's left or right edge to trim dead space. The red line shows where you are: click the strip above the clips (or drag the red line) to move it; drag it past the left or right edge and the timeline scrolls to the start or the end, press **▶ Play** / **⏸ Pause** to watch from there, and press **✂ Split here** (or **S**) to cut a clip in two, so you can delete one part. To choose several clips, Ctrl+click them, or press and drag along the dotted strip just above the clips (or the space below them). Need more room? Drag the grey bar on top of the timeline up to make it taller. Everything can be undone (Ctrl+Z).
+7. **Camera moves (optional).** Press **✨ Mix for me** and every clip gets a zoom or a slow push-in aimed at your face, with variety, like a pro edit (**🔀 Shuffle** for a different mix). Or choose clips on the timeline and pick a look, or set your own zoom with the slider (up to 200%; past about 130% the picture gets a little softer). Tick **Keep zooms matched** if you'd rather every clip be either as filmed or the same one close-up, so the zooms don't jump around; the slider then sets all the close-ups at once. **🎯 Aim at my face** lets you click where the zooms should aim if the app guessed wrong. **Reset all** puts everything back as filmed.
 8. **Make my voice clear and even (optional).** Takes out rumble and hiss, evens out loud and soft words, and sets the loudness YouTube and TikTok expect (−14 LUFS). You hear it in the preview straight away.
 9. **Captions (optional).** Tick **Add captions** and choose **Bold pop** (big words that light up as you say them), **Clean** or **Minimal**, then change the font, size, colours, where they sit and how many words show at a time. A word heard wrong? Press **✎** on its line and type the right words. A subtitle file (`.srt`) for YouTube is saved next to the video.
 10. **Upright copy (optional, sideways videos only).** Tick **Also make an upright copy** to get a tall 9:16 version for TikTok, Shorts and Reels that follows your face. The frame on the picture shows what it keeps.
-11. **Want the video bigger?** Press **⤢ Bigger** on the picture, or drag the thin line between the video and your lines.
+11. **Want the video bigger?** Press **⤢ Bigger video** on the picture: it takes the whole height on the left (upright phone videos get taller, sideways ones wider). Making the timeline **Smaller** gives it even more room. You can also drag the thin line between the video and your lines.
 12. **Click Export finished video** (top right). When it's done, click **Show in folder**.
 
 ![Right-click a clip to play or delete it](docs/5b-right-click.png)
@@ -94,7 +94,7 @@ FFmpeg must be on PATH, or its `ffmpeg.exe` and `ffprobe.exe` must be in a folde
 
 **Tests:** `.venv\Scripts\python -m pytest`. They make their own test recordings with Windows' built-in voice, so no sample files are needed. The screen tests use Microsoft Edge.
 
-**Building the installer:** install PyInstaller (`pip install pyinstaller`) and [Inno Setup 6](https://jrsoftware.org/isinfo.php), then run `packaging\build-installer.bat 0.2.0`.
+**Building the installer:** install PyInstaller (`pip install pyinstaller`) and [Inno Setup 6](https://jrsoftware.org/isinfo.php), then run `packaging\build-installer.bat` (it reads the version from `takecutter\__init__.py`).
 
 ### What's inside
 

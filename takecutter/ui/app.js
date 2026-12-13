@@ -4,7 +4,7 @@ const api = () => window.pywebview.api;
 
 const state = {
   data: null, sel: {}, defaults: {}, gap: 0.5, open: new Set(), useAudio: false,
-  looks: {}, mixSeed: 0, aiming: false, voice: false,
+  looks: {}, mixSeed: 0, aiming: false, voice: false, matched: false, matchZoom: 1.18,
   cap: { on: false, style: "pop" }, capData: null, capSetup: null, fixes: {}, upright: false,
   plan: { pieces: [], total: 0 }, picked: new Set(), anchor: null, undo: [],
   edits: { removed: [], splits: [] }, head: 0, pxPerSec: 40,
@@ -149,7 +149,7 @@ function onMediaError() {
   if (state.data && state.preview === "original") { state.preview = null; needPreview(); }
 }
 $("video").addEventListener("error", onMediaError);
-$("video").addEventListener("loadedmetadata", () => fitVideo());
+$("video").addEventListener("loadedmetadata", () => sizeVideo());
 
 async function playLine(line, take, btn) {
   if (play.btn === btn) return stopPlaying();
@@ -335,12 +335,16 @@ function drawHead(scroll = false) {
   if (!c) { $("playhead").hidden = true; return; }
   const p = state.plan.pieces[at.i];
   const frac = Math.min(1, Math.max(0, at.into / (p.end - p.start)));
+  const x = c.offsetLeft + frac * c.offsetWidth;
   $("playhead").hidden = false;
-  $("playhead").style.left = `${c.offsetLeft + frac * c.offsetWidth}px`;
-  const track = $("track");
-  if (scroll && (c.offsetLeft < track.scrollLeft || c.offsetLeft + 80 > track.scrollLeft + track.clientWidth)) {
-    track.scrollLeft = c.offsetLeft - 40;
-  }
+  $("playhead").style.left = `${x}px`;
+  if (scroll) keepInView(x);
+}
+// scroll the timeline so the red line can be seen (it stays a little way in from the edges)
+function keepInView(x) {
+  const track = $("track"), m = Math.min(80, track.clientWidth / 4);
+  if (x < track.scrollLeft + m) track.scrollLeft = Math.max(0, x - m);
+  else if (x > track.scrollLeft + track.clientWidth - m) track.scrollLeft = x - track.clientWidth + m;
 }
 function followPlayhead(i, into = 0) {
   $("lane").querySelectorAll(".clip").forEach((c, k) => c.classList.toggle("now", k === i));
@@ -356,10 +360,10 @@ function showFrame() {
   frame(m, seg, at.src);
   m.currentTime = at.src;
 }
-function seekTo(T) {
+function seekTo(T, scroll = true) {
   if (play.segs) stopPlaying();
   state.head = T;
-  drawHead();
+  drawHead(scroll);
   showFrame();
 }
 function seekFromX(clientX) {
@@ -373,7 +377,7 @@ function seekFromX(clientX) {
     if (x < c.offsetLeft) { T = offs[k]; break; }
     if (x <= c.offsetLeft + c.offsetWidth) { T = offs[k] + d * (x - c.offsetLeft) / c.offsetWidth; break; }
   }
-  seekTo(T);
+  seekTo(T, false);
 }
 const seek = { on: false };
 for (const id of ["ruler", "ph-knob"]) {
@@ -381,8 +385,33 @@ for (const id of ["ruler", "ph-knob"]) {
     if (e.button !== 0) return;
     e.stopPropagation(); e.preventDefault();
     seek.on = true;
+    edge.x = e.clientX;
     seekFromX(e.clientX);
+    edgeScroll();
   });
+}
+// While you drag the red line (or a box) to the left or right edge of the timeline, it scrolls by
+// itself, faster the further out you go, so you can reach the start or the end of a long video.
+const edge = { x: 0, raf: 0 };
+function edgeScroll() {
+  if (edge.raf) return;
+  const step = () => {
+    edge.raf = 0;
+    if (!seek.on && !lasso.on) return;
+    const track = $("track"), r = track.getBoundingClientRect();
+    const zone = 50;
+    let v = 0;
+    if (edge.x < r.left + zone) v = -Math.min(30, (r.left + zone - edge.x) / 4 + 2);
+    else if (edge.x > r.right - zone) v = Math.min(30, (edge.x - (r.right - zone)) / 4 + 2);
+    if (v) {
+      const before = track.scrollLeft;
+      track.scrollLeft += v;
+      if (track.scrollLeft !== before) { if (seek.on) seekFromX(edge.x); else lassoMove(); }
+      else if (seek.on) seekFromX(edge.x); // already at the very start or end: go right to it
+    }
+    edge.raf = requestAnimationFrame(step);
+  };
+  edge.raf = requestAnimationFrame(step);
 }
 function afterPick() {
   stopPlaying();
@@ -488,40 +517,48 @@ function splitHere() {
   changed();
 }
 
-// drag a box across the clips to choose several at once
-const lasso = { on: false, x0: 0, y0: 0, base: null, justDid: false };
+// Press and drag anywhere on the timeline except the red line's strip (best: the dotted strip above
+// the clips) to choose several clips at once. Every clip the box reaches from left to right is
+// chosen; how high or low you drag doesn't matter.
+const lasso = { on: false, down: false, x0: 0, cx0: 0, cy0: 0, base: null, justDid: false };
 $("track").addEventListener("mousedown", (e) => {
   if (e.button !== 0) return;
   const r = $("track").getBoundingClientRect();
-  Object.assign(lasso, { on: false, down: true, x0: e.clientX - r.left + $("track").scrollLeft, y0: e.clientY - r.top,
+  // the scroll bar at the bottom of the timeline is not for drawing a box
+  if (e.clientY > r.top + $("track").clientHeight) return;
+  e.preventDefault();
+  Object.assign(lasso, { on: false, down: true, x0: e.clientX - r.left + $("track").scrollLeft, cx0: e.clientX, cy0: e.clientY,
     base: (e.ctrlKey || e.metaKey) ? new Set(state.picked) : new Set(), justDid: false });
+  edge.x = e.clientX;
 });
-document.addEventListener("mousemove", (e) => {
-  if (trim.on) return moveTrim(e);
-  if (seek.on) return seekFromX(e.clientX);
-  if (!lasso.down) return;
-  const track = $("track"), r = track.getBoundingClientRect();
-  const x = e.clientX - r.left + track.scrollLeft, y = e.clientY - r.top;
-  if (!lasso.on && Math.hypot(x - lasso.x0, y - lasso.y0) < 6) return;
-  lasso.on = true;
-  const left = Math.min(x, lasso.x0), right = Math.max(x, lasso.x0);
-  const top = Math.min(y, lasso.y0), bottom = Math.max(y, lasso.y0);
+function lassoMove() {
+  const track = $("track"), r = track.getBoundingClientRect(), lane = $("lane");
+  const x = edge.x - r.left + track.scrollLeft;
+  const left = Math.max(0, Math.min(x, lasso.x0)), right = Math.min(track.scrollWidth, Math.max(x, lasso.x0));
+  const top = $("band").offsetTop, bottom = lane.offsetTop + lane.offsetHeight;
   Object.assign($("lasso").style, { left: `${left}px`, width: `${right - left}px`, top: `${top}px`, height: `${bottom - top}px` });
   $("lasso").hidden = false;
   const picked = new Set(lasso.base);
-  $("lane").querySelectorAll(".clip").forEach((c) => {
-    const touches = c.offsetLeft < right && c.offsetLeft + c.offsetWidth > left &&
-      c.offsetTop < bottom && c.offsetTop + c.offsetHeight > top;
+  lane.querySelectorAll(".clip").forEach((c) => {
+    const touches = c.offsetLeft < right && c.offsetLeft + c.offsetWidth > left;
     c.classList.toggle("selected", touches || picked.has(+c.dataset.clip));
     if (touches) picked.add(+c.dataset.clip);
   });
   lasso.picked = picked;
-  if (e.clientX > r.right - 30) track.scrollLeft += 12;
-  if (e.clientX < r.left + 30) track.scrollLeft -= 12;
+}
+document.addEventListener("mousemove", (e) => {
+  if (trim.on) return moveTrim(e);
+  if (seek.on) { edge.x = e.clientX; return seekFromX(e.clientX); }
+  if (!lasso.down) return;
+  if (!(e.buttons & 1)) { lasso.down = false; lasso.on = false; $("lasso").hidden = true; return; } // let go outside the window
+  edge.x = e.clientX;
+  if (!lasso.on && Math.hypot(e.clientX - lasso.cx0, e.clientY - lasso.cy0) < 6) return;
+  if (!lasso.on) { lasso.on = true; edgeScroll(); }
+  lassoMove();
 });
 document.addEventListener("mouseup", () => {
   if (trim.on) return endTrim();
-  if (seek.on) { seek.on = false; return; }
+  if (seek.on) { seek.on = false; drawHead(true); return; }
   if (!lasso.down) return;
   lasso.down = false;
   $("lasso").hidden = true;
@@ -535,12 +572,15 @@ document.addEventListener("mouseup", () => {
 });
 // a click on the empty part of the timeline chooses nothing
 $("track").addEventListener("click", (e) => {
-  if ((e.target === $("track") || e.target === $("lane")) && !lasso.justDid && state.picked.size) clearPicked();
+  if ([$("track"), $("lane"), $("band")].includes(e.target) && !lasso.justDid && state.picked.size) clearPicked();
 });
 
 let toastTimer = null;
 function toast(text) {
   $("toast-text").textContent = text;
+  // just above the timeline, however tall it is
+  const tl = document.querySelector(".timeline").getBoundingClientRect();
+  $("toast").style.bottom = `${Math.max(20, innerHeight - tl.top + 14)}px`;
   $("toast").hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { $("toast").hidden = true; }, 10000);
@@ -624,9 +664,40 @@ function setTimelineSmall(small) {
   $("tl-size").title = small ? "Make the timeline bigger again" : "Make the timeline smaller, to see more above it";
   try { localStorage.setItem("tc-timeline-small", small ? "1" : ""); } catch (e) { /* not important */ }
   if (state.data) renderTimeline();
-  fitVideo();
+  sizeVideo();
 }
 $("tl-size").onclick = () => setTimelineSmall(!document.querySelector(".timeline").classList.contains("small"));
+// Drag the top edge of the timeline up to make it taller: the extra room goes above and below the
+// clips (more space to start a box). Remembered for next time.
+state.tlExtra = 0;
+function setTimelineExtra(px, save = true) {
+  const review = $("review"), tl = document.querySelector(".timeline");
+  px = Math.max(0, Math.round(px));
+  if (review.clientHeight) {
+    // always leave the video and the list at least 220 pixels
+    const base = tl.offsetHeight - (tl.classList.contains("small") ? 0 : state.tlExtra);
+    px = Math.min(px, Math.max(0, review.clientHeight - 44 - 220 - base));
+  }
+  state.tlExtra = px;
+  review.style.setProperty("--tl-extra", `${px}px`);
+  if (save) { try { localStorage.setItem("tc-timeline-extra", String(px)); } catch (e) { /* not important */ } }
+  sizeVideo();
+}
+const tlDrag = { on: false };
+$("tl-grip").addEventListener("mousedown", (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  if (document.querySelector(".timeline").classList.contains("small")) setTimelineSmall(false);
+  Object.assign(tlDrag, { on: true, y0: e.clientY, extra0: state.tlExtra });
+  $("tl-grip").classList.add("dragging");
+});
+document.addEventListener("mousemove", (e) => { if (tlDrag.on) setTimelineExtra(tlDrag.extra0 + (tlDrag.y0 - e.clientY), false); });
+document.addEventListener("mouseup", () => {
+  if (!tlDrag.on) return;
+  tlDrag.on = false;
+  $("tl-grip").classList.remove("dragging");
+  setTimelineExtra(state.tlExtra);
+});
 async function refreshPlan() {
   clearTimeout(planTimer);
   state.plan = await api().plan(state.sel, state.gap, { edits: state.edits, looks: state.looks });
@@ -863,9 +934,20 @@ function showLookTools() {
   const shown = picked.length ? ps[picked[0]] : ps[0];
   const choice = shown ? state.looks[shown.key] || {} : {};
   const same = lookTargets().every((p) => (state.looks[p.key] || {}).look === choice.look && (state.looks[p.key] || {}).zoom === choice.zoom);
-  $("look-pick").value = same ? (choice.look || "none") : "";
-  const z = shown && shown.look ? shown.look.z1 : 1;
-  $("look-zoom").value = Math.round((choice.look === "custom" ? choice.zoom : z) * 100);
+  for (const o of $("look-pick").options) if (o.value) o.hidden = state.matched ? !["none", "match"].includes(o.value) : o.value === "match" || o.value === "custom";
+  $("zoom-label").textContent = state.matched ? "Close-ups" : "Zoom";
+  if (state.matched) {
+    const kind = (c) => (!c || !c.look || c.look === "none" ? "none" : isMatched(c) ? "match" : "other");
+    const kinds = new Set(lookTargets().map((p) => kind(state.looks[p.key])));
+    $("look-pick").value = kinds.size === 1 && !kinds.has("other") ? [...kinds][0] : "";
+    $("look-zoom").min = 105;
+    $("look-zoom").value = Math.round(state.matchZoom * 100);
+  } else {
+    $("look-pick").value = same ? (choice.look || "none") : "";
+    const z = shown && shown.look ? shown.look.z1 : 1;
+    $("look-zoom").min = 100;
+    $("look-zoom").value = Math.round((choice.look === "custom" ? choice.zoom : z) * 100);
+  }
   $("look-zoom-val").textContent = `${$("look-zoom").value}%`;
   // the face point of one chosen clip
   const one = picked.length === 1 ? ps[picked[0]] : null;
@@ -896,26 +978,68 @@ async function fillLookPicker() {
   const custom = el("option", "", "Your own zoom (slider)");
   custom.value = "custom"; custom.disabled = true; custom.hidden = true;
   pick.appendChild(custom);
+  const match = el("option", "", "Close-up (the matched zoom)");
+  match.value = "match"; match.hidden = true;
+  pick.appendChild(match);
+  showLookTools();
 }
+// "Keep zooms matched": every clip is either as filmed or the one close-up, all at state.matchZoom
+const matchedLook = () => ({ look: "custom", zoom: state.matchZoom });
+const isMatched = (c) => c && c.look === "custom" && Math.abs(c.zoom - state.matchZoom) < 1e-6;
+function zoomedClips() {
+  return state.plan.pieces.filter((p) => { const c = state.looks[p.key]; return c && c.look && c.look !== "none"; });
+}
+function matchAll() {
+  for (const p of zoomedClips()) state.looks[p.key] = { ...state.looks[p.key], ...matchedLook() };
+}
+$("matched").onchange = () => {
+  state.matched = $("matched").checked;
+  try { localStorage.setItem("tc-matched", state.matched ? "1" : ""); } catch (e) { /* not important */ }
+  if (state.matched && state.data && zoomedClips().length) {
+    stopPlaying();
+    remember([]);
+    matchAll();
+    toast(`Every zoomed clip now uses the same close-up (${Math.round(state.matchZoom * 100)}%). Move the Close-ups slider to change them all at once.`);
+    changed();
+  } else showLookTools();
+};
+try {
+  state.matched = localStorage.getItem("tc-matched") === "1";
+  state.matchZoom = Math.min(2, Math.max(1.05, parseFloat(localStorage.getItem("tc-match-zoom")) || 1.18));
+  $("matched").checked = state.matched;
+} catch (e) { /* not important */ }
 $("look-pick").onchange = () => {
   const name = $("look-pick").value;
   if (!name) return;
+  if (name === "match") return setLooks((old) => ({ ...old, ...matchedLook() }));
   setLooks((old) => ({ ...old, look: name, zoom: undefined }));
 };
 $("look-zoom").oninput = () => { $("look-zoom-val").textContent = `${$("look-zoom").value}%`; };
 $("look-zoom").onchange = () => {
   const z = +$("look-zoom").value / 100;
+  if (state.matched) {
+    // one slider for every close-up (and for the chosen clips, if they're as filmed now)
+    state.matchZoom = Math.max(1.05, z);
+    try { localStorage.setItem("tc-match-zoom", String(state.matchZoom)); } catch (e) { /* not important */ }
+    stopPlaying();
+    remember(pickedList());
+    matchAll();
+    for (const i of pickedList()) { const p = state.plan.pieces[i]; state.looks[p.key] = { ...(state.looks[p.key] || {}), ...matchedLook() }; }
+    return changed();
+  }
   setLooks((old) => (z === 1 ? { ...old, look: "none", zoom: undefined } : { ...old, look: "custom", zoom: z }));
 };
 async function mixLooks() {
   const ps = state.plan.pieces;
   if (!ps.length) return;
-  const names = await api().mix_looks(ps.map((p) => p.end - p.start), state.mixSeed, ps.map((p) => p.face.how !== "guess"));
+  const names = await api().mix_looks(ps.map((p) => p.end - p.start), state.mixSeed, ps.map((p) => p.face.how !== "guess"), state.matched);
   stopPlaying();
   remember([]);
   ps.forEach((p, i) => {
     const old = state.looks[p.key] || {};
-    if (names[i] === "none" && !old.face) delete state.looks[p.key]; else state.looks[p.key] = { ...old, look: names[i], zoom: undefined };
+    if (names[i] === "none" && !old.face) delete state.looks[p.key];
+    else if (names[i] !== "none" && state.matched) state.looks[p.key] = { ...old, ...matchedLook() };
+    else state.looks[p.key] = { ...old, look: names[i], zoom: undefined };
   });
   $("shuffle").hidden = false;
   const blind = ps.filter((p) => p.face.how === "guess").length;
@@ -962,13 +1086,23 @@ $("screenbox").addEventListener("click", (e) => {
 $("aim-auto").onclick = () => setLooks((old) => ({ ...old, face: undefined }));
 
 // ---------- the video's size: drag the line beside it, or press Bigger ----------
+// Normal: the video stays at the top while the settings scroll under it, so it leaves room for them.
+// Bigger: the video gets the whole height of the left side (and as much width as it needs), and the
+// settings are below it. Upright phone videos are limited by height, so that's what Bigger grows.
+function videoRatio() {
+  const v = $("video");
+  return v.videoWidth ? v.videoWidth / v.videoHeight : state.data && state.data.width ? state.data.width / state.data.height : 16 / 9;
+}
+function maxVideoHeight() {
+  const side = document.querySelector(".side");
+  return state.bigVideo ? Math.max(200, side.clientHeight - 8)
+    : Math.max(200, Math.min(innerHeight * 0.55, side.clientHeight - 150));
+}
 function fitVideo() {
-  const box = $("screenbox"), side = document.querySelector(".side"), v = $("video");
+  const box = $("screenbox"), side = document.querySelector(".side");
   if (!side || !side.clientWidth) return;
-  const ar = v.videoWidth ? v.videoWidth / v.videoHeight : 16 / 9;
-  // the video stays at the top while the settings scroll under it, so leave room for them
-  const maxH = Math.max(200, Math.min(innerHeight * 0.55, $("review").clientHeight - 200));
-  const w = Math.min(side.clientWidth - 2, maxH * ar);
+  const ar = videoRatio();
+  const w = Math.min(side.clientWidth - 2, maxVideoHeight() * ar);
   box.style.aspectRatio = "auto";
   box.style.width = `${w}px`;
   box.style.height = `${w / ar}px`;
@@ -977,13 +1111,26 @@ function fitVideo() {
 function setSideWidth(px, save = true) {
   px = Math.round(Math.min(Math.max(360, innerWidth - 560), Math.max(320, px)));
   $("review").style.setProperty("--side-w", `${px}px`);
-  $("grow").textContent = px > 560 ? "⤡ Smaller" : "⤢ Bigger";
-  if (save) { try { localStorage.setItem("tc-side-w", String(px)); } catch (e) { /* not important */ } }
+  if (save && !state.bigVideo) { try { localStorage.setItem("tc-side-w", String(px)); } catch (e) { /* not important */ } }
   fitVideo();
 }
-$("grow").onclick = () => {
-  const now = parseInt(getComputedStyle($("review")).getPropertyValue("--side-w"), 10) || 420;
-  setSideWidth(now > 560 ? 420 : innerWidth * 0.58);
+function normalWidth() {
+  try { return parseInt(localStorage.getItem("tc-side-w"), 10) || 420; } catch (e) { return 420; }
+}
+// the side gets just wide enough for the bigger video (the list keeps the rest)
+function sizeVideo() {
+  $("review").classList.toggle("big-video", !!state.bigVideo);
+  $("grow").textContent = state.bigVideo ? "⤡ Smaller video" : "⤢ Bigger video";
+  if (state.bigVideo && document.querySelector(".side").clientHeight) {
+    setSideWidth(Math.max(normalWidth(), maxVideoHeight() * videoRatio() + 2), false);
+  } else fitVideo();
+}
+$("grow").onclick = (e) => {
+  e.stopPropagation(); // not a click on the picture (that's for aiming)
+  state.bigVideo = !state.bigVideo;
+  try { localStorage.setItem("tc-big-video", state.bigVideo ? "1" : ""); } catch (e) { /* not important */ }
+  if (!state.bigVideo) setSideWidth(normalWidth(), false);
+  sizeVideo();
 };
 const divider = { on: false };
 $("divider").addEventListener("mousedown", (e) => {
@@ -997,8 +1144,12 @@ document.addEventListener("mousemove", (e) => {
 document.addEventListener("mouseup", () => {
   if (divider.on) { divider.on = false; $("divider").classList.remove("dragging"); }
 });
-try { setTimelineSmall(localStorage.getItem("tc-timeline-small") === "1"); } catch (e) { /* not important */ }
-try { setSideWidth(parseInt(localStorage.getItem("tc-side-w"), 10) || 420, false); } catch (e) { /* not important */ }
+try {
+  state.bigVideo = localStorage.getItem("tc-big-video") === "1";
+  setSideWidth(normalWidth(), false);
+  setTimelineSmall(localStorage.getItem("tc-timeline-small") === "1");
+  setTimelineExtra(parseInt(localStorage.getItem("tc-timeline-extra"), 10) || 0, false);
+} catch (e) { /* not important */ }
 
 // ---------- after any change ----------
 let planTimer = null;
@@ -1071,7 +1222,8 @@ window.TC = {
     $("export-hint").textContent =
       `When you're happy, press “Export finished video” at the top right. It's saved next to your original as “${data.name.slice(0, dot)} - cut${data.name.slice(dot)}”. Your original is never changed.`;
     show("review");
-    fitVideo();
+    setTimelineExtra(state.tlExtra, false);
+    sizeVideo();
     if ($("look-pick").options.length < 2) fillLookPicker();
     if (!data.lines.length) {
       dialog("No speech found", "The app couldn't hear anyone speaking in this video.", [["OK", closeDialog, true]]);
@@ -1116,13 +1268,13 @@ window.TC = {
 // ---------- buttons and settings ----------
 $("choose").onclick = async () => TC.fileChosen(await api().pick_file());
 $("again").onclick = () => { stopPlaying(); show("start"); $("filename").textContent = ""; };
-const NOW_MS = 600; // what the pause was before this setting existed
+const USUAL_MS = 60;
 function showGap() {
   const ms = parseInt($("gap").value, 10);
   state.gap = ms / 1000;
   $("gap-val").textContent = `${ms} ms`;
-  const pct = Math.round((ms / NOW_MS) * 100);
-  $("gap-note").textContent = ms === 500 ? "(the usual setting)" : `(${pct}% of the pause in the first version)`;
+  $("gap-note").textContent = ms === USUAL_MS ? "(the usual setting)"
+    : ms < 40 ? "(very tight: press Hear this pause to check no word is clipped)" : "";
 }
 showGap();
 $("gap").oninput = () => {
@@ -1159,6 +1311,10 @@ $("play-all").onclick = () => {
   playSegments(segs, $("play-all"), (k, into) => followPlayhead(at.i + k, into));
 };
 $("to-start").onclick = () => seekTo(0);
+function playOrPause() {
+  if (play.segs) return stopPlaying();
+  $("play-all").click();
+}
 $("split").onclick = splitHere;
 $("clip-play").onclick = () => {
   if (play.btn === $("clip-play")) return stopPlaying();
@@ -1179,8 +1335,17 @@ $("undo").onclick = undoDelete;
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { const open = !$("ctx").hidden; closeMenu(); if (!open && state.picked.size && !$("review").hidden) clearPicked(); }
   if ($("review").hidden || !$("overlay").hidden) return;
-  const typing = ["INPUT", "TEXTAREA"].includes(e.target.tagName) && e.target.type !== "range" && e.target.type !== "radio";
+  const typing = e.target.tagName === "TEXTAREA" ||
+    (e.target.tagName === "INPUT" && !["range", "radio", "checkbox", "color", "button"].includes(e.target.type));
   if (typing) return;
+  if (e.key === " ") {
+    // whatever button or box was clicked last, the space bar plays and pauses (it doesn't press that button)
+    e.preventDefault();
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    if (!e.repeat) playOrPause();
+    return;
+  }
+  if (e.key === "Home" || e.key === "End") { e.preventDefault(); seekTo(e.key === "Home" ? 0 : state.plan.total); }
   if ((e.key === "Delete" || e.key === "Backspace") && state.picked.size) { e.preventDefault(); deleteClips(); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
     e.preventDefault();
@@ -1188,7 +1353,6 @@ document.addEventListener("keydown", (e) => {
     state.anchor = 0;
     afterPick();
   }
-  if (e.key === " " && e.target.tagName !== "BUTTON") { e.preventDefault(); $("play-all").click(); }
   if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); splitHere(); }
   if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
     e.preventDefault();
@@ -1196,7 +1360,7 @@ document.addEventListener("keydown", (e) => {
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undoDelete(); }
 });
-window.addEventListener("resize", () => { fitVideo(); if (state.data) renderTimeline(); });
+window.addEventListener("resize", () => { if (state.data) setTimelineExtra(state.tlExtra, false); sizeVideo(); if (state.data) renderTimeline(); });
 $("export").onclick = () => {
   stopPlaying();
   dialog("Making your finished video…", "0%", [], 0);

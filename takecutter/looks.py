@@ -94,13 +94,27 @@ def filter(spec: dict, w: int, h: int, fps: float) -> str:
     return f"perspective={args}:sense=source:interpolation=cubic:eval=frame"
 
 
-def mix(durations: list[float], seed: int = 0, faces: list[bool] | None = None) -> list[str]:
+def mix(durations: list[float], seed: int = 0, faces: list[bool] | None = None, two: bool = False) -> list[str]:
     """A look for every clip so the video feels edited by hand: a wide shot first, never the same
     look twice in a row, a wide shot at least every third clip, slow moves on long clips and
     punch-ins on short ones. Clips where no face was seen stay as filmed (a zoom there would only
-    show a shirt or a wall). The same seed always gives the same mix ("Shuffle" changes the seed)."""
+    show a shirt or a wall). The same seed always gives the same mix ("Shuffle" changes the seed).
+
+    two=True ("Keep zooms matched"): only two framings, as filmed and one close-up ("close"; the
+    window sets its zoom). Never two close-ups in a row, at most two wide shots in a row."""
     rng = random.Random(seed)
     out: list[str] = []
+    if two:
+        for i in range(len(durations)):
+            if i == 0 or (faces is not None and not faces[i]):
+                out.append("none")
+            elif out[-1] != "none":
+                out.append("none")
+            elif len(out) >= 2 and out[-2] == "none":
+                out.append("close")
+            else:
+                out.append("close" if rng.random() < 0.75 else "none")
+        return out
     for i, d in enumerate(durations):
         prev = out[-1] if out else None
         run = 0
