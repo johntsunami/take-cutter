@@ -108,3 +108,36 @@ def test_real_github_page_rule(monkeypatch):
     assert update.allowed("https://github.com/johntsunami/take-cutter/releases/download/v0.3.0/Take-Cutter-Setup-0.3.0.exe")
     assert not update.allowed("https://github.com/someone-else/take-cutter/releases/download/v9/x.exe")
     assert not update.allowed("http://github.com/johntsunami/take-cutter/releases/download/v0.3.0/x.exe")
+
+
+def test_install_hands_over_to_a_helper_that_waits_for_the_app(monkeypatch, tmp_path):
+    """The helper is started by Windows (so it outlives the app), waits for this process to end,
+    then runs the installer silently over the app's own folder and reopens it."""
+    import base64
+    import os
+    import subprocess
+    import sys
+
+    from takecutter import update
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: calls.append((args, kw)))
+    monkeypatch.setattr(sys, "executable", r"C:\Programs\Take Cutter\Take Cutter.exe")
+    update.install(tmp_path / "Take-Cutter-Setup-9.0.0.exe")
+    args, kw = calls[0]
+    assert args[0] == "powershell.exe" and kw["check"] and kw["timeout"] == 60
+    starter = base64.b64decode(args[-1]).decode("utf-16-le")
+    assert "Win32_Process -MethodName Create" in starter and "ShowWindow=[uint16]0" in starter
+    helper = base64.b64decode(starter.split("-EncodedCommand ")[1].split("'")[0]).decode("utf-16-le")
+    assert f"Wait-Process -Id {os.getpid()} " in helper
+    assert str(tmp_path / "Take-Cutter-Setup-9.0.0.exe") in helper
+    for part in ("/SILENT", "/UPDATE=1", '/DIR="C:\\Programs\\Take Cutter"', f'/LOG="{update.LOG}"'):
+        assert part in helper, part
+
+
+def test_tidy_keeps_the_log(monkeypatch, tmp_path):
+    from takecutter import update
+    monkeypatch.setattr(update, "FOLDER", tmp_path)
+    for n in ("Take-Cutter-Setup-9.0.0.exe", "x.part", "update-log.txt"):
+        (tmp_path / n).write_text("x")
+    update.tidy()
+    assert [p.name for p in tmp_path.iterdir()] == ["update-log.txt"]

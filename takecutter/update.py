@@ -6,6 +6,7 @@ SHA-256 fingerprint matches the one GitHub lists for that file.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -117,20 +118,46 @@ def can_install() -> bool:
     return bool(getattr(sys, "frozen", False)) and os.name == "nt"
 
 
+LOG = FOLDER / "update-log.txt"  # the installer's own log, kept in case an update goes wrong
+
+
+def _encoded(script: str) -> str:
+    """A PowerShell script as -EncodedCommand text (so no quoting can go wrong)."""
+    return base64.b64encode(script.encode("utf-16-le")).decode()
+
+
+def _quote(text) -> str:
+    return "'" + str(text).replace("'", "''") + "'"
+
+
 def install(installer: Path) -> None:
-    """Start the installer on its own, over the folder this copy runs from. It closes Take Cutter,
-    updates it and opens it again. The caller should close the window straight after."""
+    """Hand the update to a small helper that waits until Take Cutter has closed, then runs the
+    installer over the folder this copy runs from (it opens Take Cutter again at the end).
+
+    Windows closes everything the app started when the app closes, so the helper is started by
+    Windows itself (its process service), not by the app. Raises if the helper couldn't be started;
+    the caller should close the window only after this returns."""
     app_dir = Path(sys.executable).resolve().parent
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    subprocess.Popen([str(installer), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
-                      f"/DIR={app_dir}", "/UPDATE=1"],
-                     creationflags=flags, close_fds=True, cwd=str(installer.parent))
+    args = " ".join(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
+                     f'/DIR="{app_dir}"', "/UPDATE=1", f'/LOG="{LOG}"'])
+    helper = (f"Wait-Process -Id {os.getpid()} -Timeout 120 -ErrorAction SilentlyContinue; "
+              f"Start-Process -FilePath {_quote(installer)} -ArgumentList {_quote(args)}")
+    command = ("powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden "
+               f"-EncodedCommand {_encoded(helper)}")
+    starter = ("$hide = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0}; "
+               "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
+               f"-Arguments @{{CommandLine={_quote(command)}; ProcessStartupInformation=$hide}}; "
+               "if ($r.ReturnValue -ne 0) { exit 1 }")
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                    "-EncodedCommand", _encoded(starter)],
+                   check=True, timeout=60, capture_output=True,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def tidy() -> None:
-    """Remove installers left from an earlier update (one still running is skipped)."""
+    """Remove installers left from an earlier update (the log is kept; a file in use is skipped)."""
     if FOLDER.is_dir():
-        for f in FOLDER.iterdir():
+        for f in [*FOLDER.glob("*.exe"), *FOLDER.glob("*.part")]:
             try:
                 f.unlink()
             except OSError:

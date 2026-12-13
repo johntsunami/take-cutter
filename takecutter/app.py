@@ -263,8 +263,13 @@ class Api:
                 if not update.can_install():  # the developer copy: checked, but it can't replace itself
                     js("updateDownloaded", str(path))
                     return
+                try:
+                    update.install(path)
+                except Exception:  # noqa: BLE001
+                    js("updateFailed", "The update was downloaded but couldn't be started. "
+                                       "Use Download it myself to install it by hand.")
+                    return
                 js("updateInstalling")
-                update.install(path)
                 threading.Timer(1.5, lambda: window and window.destroy()).start()
             except update.Cancelled:
                 js("updateCancelled")
