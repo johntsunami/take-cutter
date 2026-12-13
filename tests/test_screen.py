@@ -659,3 +659,72 @@ def test_update_screens(browser, page, tmp_path, monkeypatch):
     finally:
         pg.close()
         srv.shutdown()
+
+
+def test_saved_work_and_remembered_settings(browser, page, tmp_path):
+    """Close the app (here: a fresh page) and open the same video again: the edit is all there.
+    A new video starts with your usual settings, but the pause is back at 60 ms."""
+    page.goto("about:blank")  # the walk-through page would otherwise pick up this page's messages
+    expect = playwright.expect
+    video, other = tmp_path / "Saved talk.mp4", tmp_path / "Next talk.mp4"
+    build(video)
+    build(other)
+    url = app.serve_for_test()
+
+    def open_video(pg, path):
+        pg.goto(url)
+        pg.evaluate("p => TC.fileChosen(p)", str(path))
+        expect(pg.locator("#review")).to_be_visible(timeout=180_000)
+        pg.wait_for_function("state.plan.pieces.length > 0 && !state.restoring")
+
+    pg = browser.new_page(viewport={"width": 1280, "height": 860})
+    open_video(pg, video)
+    rows = pg.locator("#lines > li")
+    rows.nth(1).get_by_role("button", name="Remove").click()
+    pg.locator("#gap").evaluate("e => { e.value = 300; e.dispatchEvent(new Event('input')); }")
+    pg.locator("#cap-on").check()
+    pg.locator("#cap-style button[data-style=clean]").click()
+    pg.locator("#cap-font").select_option("Bebas Neue")
+    pg.locator("#voice").check()
+    expect(pg.locator("#voice-note")).to_contain_text("On:", timeout=60_000)
+    pg.evaluate("setTimelineExtra(80)")
+    pg.evaluate("seekTo(4)")
+    pg.locator("#gap").evaluate("e => e.dispatchEvent(new Event('input'))")   # a last change, so the red line is saved too
+    pg.wait_for_timeout(1500)   # saved a second after the last change
+    pg.close()
+
+    # "the app was closed": a fresh page, the same video again
+    pg = browser.new_page(viewport={"width": 1280, "height": 860})
+    t0 = __import__("time").time()
+    open_video(pg, video)
+    assert __import__("time").time() - t0 < 20       # no listening this time
+    expect(pg.locator("#toast-text")).to_contain_text("Welcome back")
+    expect(pg.locator("#toast-undo")).to_have_text("Start over")
+    rows = pg.locator("#lines > li")
+    expect(rows.nth(1)).to_have_class(re.compile("removed"))
+    expect(pg.locator("#gap-val")).to_have_text("300 ms")
+    assert pg.locator("#cap-on").is_checked() and pg.evaluate("state.cap.style") == "clean"
+    assert pg.evaluate("state.cap.font") == "Bebas Neue"
+    assert pg.locator("#voice").is_checked()
+    pg.wait_for_function("Math.abs(state.head - 4) < 0.05")
+    snap(pg, "9a-welcome-back")
+    # Start over: the app's own cut again (settings stay), and Undo brings the edit back
+    pg.locator("#toast-undo").click()
+    pg.get_by_role("button", name="Start over").last.click()
+    expect(rows.nth(1)).not_to_have_class(re.compile("removed"))
+    assert pg.locator("#cap-on").is_checked()
+    pg.locator("#undo").click()
+    expect(rows.nth(1)).to_have_class(re.compile("removed"))
+    pg.close()
+
+    # a new video: your usual settings are on, the pause is the usual 60 ms, nothing is "back"
+    pg = browser.new_page(viewport={"width": 1280, "height": 860})
+    open_video(pg, other)
+    expect(pg.locator("#gap-val")).to_have_text("60 ms")
+    assert pg.locator("#cap-on").is_checked() and pg.evaluate("state.cap.style") == "clean"
+    assert pg.evaluate("state.cap.font") == "Bebas Neue"
+    assert pg.locator("#voice").is_checked()
+    assert pg.evaluate("state.tlExtra") == 80          # the taller timeline survived "closing the app" too
+    expect(pg.locator("#lines > li").nth(1)).not_to_have_class(re.compile("removed"))
+    assert "Welcome back" not in (pg.locator("#toast-text").text_content() or "")
+    pg.close()

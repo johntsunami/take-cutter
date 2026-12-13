@@ -6,7 +6,7 @@ from typing import Callable
 
 import threading
 
-from . import captions, cuts, export, face, looks, media, takes, transcribe, voice
+from . import captions, cuts, export, face, looks, media, saved, takes, transcribe, voice
 
 Progress = Callable[[str, float], None]
 
@@ -25,6 +25,8 @@ class Project:
         self.db = None
         self.audio = None
         self.faces: list = []   # where the face is over time (see face.track)
+        self.id: str | None = None   # for saving your work (see saved.py)
+        self.reopened = False        # True when what was heard last time was used again
 
     def analyse(self, script: str | None = None, progress: Progress | None = None) -> None:
         say = progress or (lambda msg, frac: None)
@@ -33,6 +35,17 @@ class Project:
         say("Reading the sound…", 0.02)
         self.audio = media.load_audio(self.path, self.info["audio_index"])
         self.db = media.loudness(self.audio)
+        try:
+            self.id = saved.video_id(self.path)
+            heard = saved.load_listen(self.id, script)
+        except OSError:
+            heard = None
+        if heard:  # opened before: no need to listen again
+            say("Opening your saved work…", 0.5)
+            self.faces = heard.get("faces") or []
+            self.lines = takes.analyse(heard["words"], script)
+            self.reopened = True
+            return
         # find the face at the same time as listening (it's quick, and on its own thread)
         def find_faces():
             try:
@@ -50,6 +63,11 @@ class Project:
         words = cuts.fix_stray_words(words, self.db, cuts.speech_threshold(self.db))
         self.lines = takes.analyse(words, script)
         finder.join()
+        if self.id:
+            try:
+                saved.save_listen(self.id, script, words, self.faces)
+            except OSError:
+                pass  # can't save (disk full?): it still works, it just listens again next time
 
     def to_json(self) -> dict:
         return {
@@ -58,6 +76,9 @@ class Project:
             "duration": self.info["duration"],
             "width": self.info["width"],
             "height": self.info["height"],
+            "id": self.id,
+            "reopened": self.reopened,
+            "saved_edit": saved.load_edit(self.id) if self.id else None,
             "lines": [{
                 "id": line.id,
                 "chosen": line.chosen,

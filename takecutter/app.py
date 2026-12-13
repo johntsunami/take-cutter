@@ -16,7 +16,7 @@ import webview
 from webview.dom import DOMEventHandler
 
 from . import export as exporter
-from . import __version__, captions, looks, update
+from . import __version__, captions, looks, saved, update
 from .media import app_root, make_preview, probe, write_preview_wav
 from .project import Project
 
@@ -174,8 +174,13 @@ class Api:
 
         def work():
             try:
-                target = Path(tempfile.gettempdir()) / f"takecutter-preview-{os.getpid()}.mp4"
-                make_preview(source, probe(source), target, lambda f: js("previewProgress", f))
+                # kept with your saved work, so opening the video again doesn't make it again
+                target = saved.preview_path(saved.video_id(source))
+                if not (target.is_file() and target.stat().st_size > 0):
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    part = target.with_name(target.stem + ".tmp.mp4")
+                    make_preview(source, probe(source), part, lambda f: js("previewProgress", f))
+                    os.replace(part, target)
                 if state.current == source:
                     state.preview = target
                     js("previewReady")
@@ -184,6 +189,30 @@ class Api:
                 js("previewFailed", str(e))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def load_prefs(self):
+        """Your preferences (timeline size, video size, usual caption style...), kept in a file."""
+        try:
+            return saved.load_prefs()
+        except OSError:
+            return {}
+
+    def save_prefs(self, prefs: dict):
+        try:
+            saved.save_prefs(prefs)
+            return True
+        except OSError:
+            return False
+
+    def save_edit(self, edit: dict):
+        """Keep your edit on this computer (called a second after each change)."""
+        if state.project and state.project.id and edit.get("id") == state.project.id:
+            try:
+                saved.save_edit(state.project.id, edit)
+                return True
+            except OSError:
+                traceback.print_exc()
+        return False
 
     def plan(self, selection: dict, gap: float, options: dict | None = None):
         options = options or {}
@@ -362,6 +391,10 @@ def on_loaded(win: webview.Window):
 
     def look_for_update():  # quietly, once per start; nothing happens unless you click Update
         update.tidy()
+        try:
+            saved.tidy()   # keep the saved work of recent videos only
+        except OSError:
+            pass
         found = Api().check_update()
         if found.get("newer"):
             js("updateReady", found)
@@ -394,9 +427,14 @@ def self_check(video: str, report: str) -> None:
     import json
     import time
     t0 = time.time()
+    os.environ["TAKE_CUTTER_SAVE_DIR"] = tempfile.mkdtemp(prefix="takecutter-check-")  # not your real saved work
     try:
         project = Project(video)
         project.analyse()
+        again = Project(video)   # opening it again uses what was heard the first time
+        again.analyse()
+        reopened = again.reopened and [l.takes[l.chosen].text for l in again.lines] == \
+            [l.takes[l.chosen].text for l in project.lines]
         sel = project.default_selection()
         base = project.pieces(sel, 0.06)
         # aim at the middle if no face is seen, so every look really gets drawn
@@ -410,7 +448,7 @@ def self_check(video: str, report: str) -> None:
                                         for l in project.to_json()["lines"]],
                   "export": str(out), "upright": str(upright) if upright.exists() else None,
                   "srt": out.with_suffix(".srt").exists(), "faces_found": len(project.faces),
-                  "fonts": sorted(captions.font_metrics()), "looks": mix,
+                  "fonts": sorted(captions.font_metrics()), "looks": mix, "reopened_from_save": reopened,
                   "seconds": round(time.time() - t0, 1)}
     except Exception:  # noqa: BLE001
         result = {"ok": False, "error": traceback.format_exc()}

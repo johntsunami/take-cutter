@@ -24,6 +24,32 @@ function frame(m, seg, t) {
   m.style.transform = `scale(${zoomAt(look, t - (seg.from ?? seg.start)).toFixed(5)})`;
 }
 
+// ---------- your preferences ----------
+// Kept by Python in a small file on this computer (the window itself forgets everything when it
+// closes). The page works from localStorage; every change is sent on to Python, and at start the
+// file is read back in (see loadPrefs).
+const store = {
+  t: null,
+  ready: false,   // nothing is written to the file until it has been read
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) {
+    try { localStorage.setItem(k, v); } catch (e) { /* not important */ }
+    clearTimeout(store.t);
+    store.t = setTimeout(store.push, 400);
+  },
+  push() {
+    if (!store.ready) return;
+    const all = {};
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k.startsWith("tc-")) all[k] = localStorage.getItem(k);
+      }
+    } catch (e) { return; }
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.save_prefs) api().save_prefs(all);
+  },
+};
+
 // ---------- little helpers ----------
 function clock(s) {
   s = Math.max(0, Math.round(s));
@@ -321,6 +347,7 @@ function renderTimeline() {
   }
   drawHead();
   showLookTools();
+  placeToast();
 }
 // ---- the red line ----
 function drawHead(scroll = false) {
@@ -576,14 +603,22 @@ $("track").addEventListener("click", (e) => {
 });
 
 let toastTimer = null;
-function toast(text) {
+let toastAction = null;
+function toast(text, action = null) {
+  // action: [button label, what it does]; without one the button is Undo
+  toastAction = action;
+  $("toast-undo").textContent = action ? action[0] : "↶ Undo";
   $("toast-text").textContent = text;
-  // just above the timeline, however tall it is
+  $("toast").hidden = false;
+  placeToast();
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $("toast").hidden = true; }, action ? 15000 : 10000);
+}
+// just above the timeline, however tall it is (called again whenever the timeline changes size)
+function placeToast() {
+  if ($("toast").hidden) return;
   const tl = document.querySelector(".timeline").getBoundingClientRect();
   $("toast").style.bottom = `${Math.max(20, innerHeight - tl.top + 14)}px`;
-  $("toast").hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $("toast").hidden = true; }, 10000);
 }
 // Every change on the timeline (delete, trim, split, delete for good) is one Undo step.
 function remember(clips) {
@@ -655,14 +690,14 @@ $("ctx").onclick = (e) => {
 };
 document.addEventListener("mousedown", (e) => { if (!$("ctx").contains(e.target)) closeMenu(); });
 $("track").addEventListener("scroll", closeMenu);
-$("toast-undo").onclick = undoDelete;
+$("toast-undo").onclick = () => { if (toastAction) { $("toast").hidden = true; toastAction[1](); } else undoDelete(); };
 $("toast-close").onclick = () => { $("toast").hidden = true; };
 // smaller / bigger timeline, remembered for next time
 function setTimelineSmall(small) {
   document.querySelector(".timeline").classList.toggle("small", small);
   $("tl-size").textContent = small ? "▴ Bigger" : "▾ Smaller";
   $("tl-size").title = small ? "Make the timeline bigger again" : "Make the timeline smaller, to see more above it";
-  try { localStorage.setItem("tc-timeline-small", small ? "1" : ""); } catch (e) { /* not important */ }
+  store.set("tc-timeline-small", small ? "1" : "");
   if (state.data) renderTimeline();
   sizeVideo();
 }
@@ -680,7 +715,8 @@ function setTimelineExtra(px, save = true) {
   }
   state.tlExtra = px;
   review.style.setProperty("--tl-extra", `${px}px`);
-  if (save) { try { localStorage.setItem("tc-timeline-extra", String(px)); } catch (e) { /* not important */ } }
+  placeToast();
+  if (save) { store.set("tc-timeline-extra", String(px)); }
   sizeVideo();
 }
 const tlDrag = { on: false };
@@ -738,6 +774,7 @@ function setVoicePreview(on, gainDb = 0) {
 $("voice").onchange = async () => {
   const on = $("voice").checked;
   state.voice = on;
+  saveSoon();
   if (!on) { setVoicePreview(false); $("voice-note").textContent = "Off: your sound is kept exactly as recorded."; return; }
   setVoicePreview(true, 0);
   $("voice-note").textContent = "Measuring your voice…";
@@ -766,7 +803,7 @@ function drawTall() {
   box.querySelector(".tall-r").style.width = `${((W - cw - x) / W) * 100}%`;
   box.hidden = false;
 }
-$("upright").onchange = () => { state.upright = $("upright").checked; drawTall(); };
+$("upright").onchange = () => { state.upright = $("upright").checked; drawTall(); saveSoon(); };
 
 // ---------- captions ----------
 // captions.py works out the timing and the layout (in pixels of the finished video); this draws
@@ -852,6 +889,7 @@ function drawCaption(T) {
 }
 function setCap(change) {
   Object.assign(state.cap, change);
+  saveSoon();
   showCapTools();
   clearTimeout(capTimer);
   capTimer = setTimeout(refreshCaptions, 80);
@@ -860,6 +898,7 @@ let capTimer = null;
 $("cap-on").onchange = async () => {
   await captionSetup();
   state.cap.on = $("cap-on").checked;
+  saveSoon();
   $("cap-tools").hidden = !state.cap.on;
   showCapTools();
   if (state.cap.on) await refreshCaptions(); else drawCaption(state.head);
@@ -994,7 +1033,8 @@ function matchAll() {
 }
 $("matched").onchange = () => {
   state.matched = $("matched").checked;
-  try { localStorage.setItem("tc-matched", state.matched ? "1" : ""); } catch (e) { /* not important */ }
+  store.set("tc-matched", state.matched ? "1" : "");
+  saveSoon();
   if (state.matched && state.data && zoomedClips().length) {
     stopPlaying();
     remember([]);
@@ -1003,11 +1043,7 @@ $("matched").onchange = () => {
     changed();
   } else showLookTools();
 };
-try {
-  state.matched = localStorage.getItem("tc-matched") === "1";
-  state.matchZoom = Math.min(2, Math.max(1.05, parseFloat(localStorage.getItem("tc-match-zoom")) || 1.18));
-  $("matched").checked = state.matched;
-} catch (e) { /* not important */ }
+
 $("look-pick").onchange = () => {
   const name = $("look-pick").value;
   if (!name) return;
@@ -1020,7 +1056,7 @@ $("look-zoom").onchange = () => {
   if (state.matched) {
     // one slider for every close-up (and for the chosen clips, if they're as filmed now)
     state.matchZoom = Math.max(1.05, z);
-    try { localStorage.setItem("tc-match-zoom", String(state.matchZoom)); } catch (e) { /* not important */ }
+    store.set("tc-match-zoom", String(state.matchZoom));
     stopPlaying();
     remember(pickedList());
     matchAll();
@@ -1111,11 +1147,11 @@ function fitVideo() {
 function setSideWidth(px, save = true) {
   px = Math.round(Math.min(Math.max(360, innerWidth - 560), Math.max(320, px)));
   $("review").style.setProperty("--side-w", `${px}px`);
-  if (save && !state.bigVideo) { try { localStorage.setItem("tc-side-w", String(px)); } catch (e) { /* not important */ } }
+  if (save && !state.bigVideo) { store.set("tc-side-w", String(px)); }
   fitVideo();
 }
 function normalWidth() {
-  try { return parseInt(localStorage.getItem("tc-side-w"), 10) || 420; } catch (e) { return 420; }
+  try { return parseInt(store.get("tc-side-w"), 10) || 420; } catch (e) { return 420; }
 }
 // the side gets just wide enough for the bigger video (the list keeps the rest)
 function sizeVideo() {
@@ -1128,7 +1164,7 @@ function sizeVideo() {
 $("grow").onclick = (e) => {
   e.stopPropagation(); // not a click on the picture (that's for aiming)
   state.bigVideo = !state.bigVideo;
-  try { localStorage.setItem("tc-big-video", state.bigVideo ? "1" : ""); } catch (e) { /* not important */ }
+  store.set("tc-big-video", state.bigVideo ? "1" : "");
   if (!state.bigVideo) setSideWidth(normalWidth(), false);
   sizeVideo();
 };
@@ -1144,12 +1180,112 @@ document.addEventListener("mousemove", (e) => {
 document.addEventListener("mouseup", () => {
   if (divider.on) { divider.on = false; $("divider").classList.remove("dragging"); }
 });
-try {
-  state.bigVideo = localStorage.getItem("tc-big-video") === "1";
+// put your preferences in place (at start, and again once Python has read them from the file)
+function applyPrefs() {
+  state.matched = store.get("tc-matched") === "1";
+  state.matchZoom = Math.min(2, Math.max(1.05, parseFloat(store.get("tc-match-zoom")) || 1.18));
+  $("matched").checked = state.matched;
+  state.bigVideo = store.get("tc-big-video") === "1";
   setSideWidth(normalWidth(), false);
-  setTimelineSmall(localStorage.getItem("tc-timeline-small") === "1");
-  setTimelineExtra(parseInt(localStorage.getItem("tc-timeline-extra"), 10) || 0, false);
-} catch (e) { /* not important */ }
+  setTimelineSmall(store.get("tc-timeline-small") === "1");
+  setTimelineExtra(parseInt(store.get("tc-timeline-extra"), 10) || 0, false);
+  sizeVideo();
+}
+async function loadPrefs() {
+  try {
+    const saved = await api().load_prefs();
+    for (const [k, v] of Object.entries(saved || {})) if (k.startsWith("tc-")) localStorage.setItem(k, v);
+  } catch (e) { /* not important */ }
+  applyPrefs();
+  store.ready = true;
+}
+applyPrefs();
+
+// ---------- your work is saved as you go ----------
+// A second after each change the edit is kept on this computer (saved.py), so opening the same
+// video again brings it back. Your settings (captions, clear voice, upright copy, matched zooms)
+// are also remembered for the next new video. The pause is not: new videos start at 60 ms.
+function editSnapshot() {
+  return { id: state.data.id, sel: state.sel, gap: state.gap, edits: state.edits, looks: state.looks,
+    fixes: state.fixes, head: state.head, mixSeed: state.mixSeed, ...currentSettings() };
+}
+function currentSettings() {
+  return { cap: state.cap, voice: state.voice, upright: state.upright, matched: state.matched, matchZoom: state.matchZoom };
+}
+let saveTimer = null;
+function saveSoon() {
+  if (!state.data || !state.data.id || state.restoring) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 1000);
+  store.set("tc-settings", JSON.stringify(currentSettings()));
+}
+async function saveNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!state.data || !state.data.id) return;
+  try { await api().save_edit(editSnapshot()); } catch (e) { /* not important */ }
+}
+async function flushSave() { if (saveTimer) await saveNow(); }
+// put settings back (from a saved edit, or remembered from last time); the switches do their usual work
+async function applySettings(o) {
+  if (!o) return;
+  state.matched = !!o.matched;
+  $("matched").checked = state.matched;
+  if (o.matchZoom) state.matchZoom = Math.min(2, Math.max(1.05, +o.matchZoom));
+  state.upright = !!o.upright && state.data.width > state.data.height;
+  $("upright").checked = state.upright;
+  if (o.cap && o.cap.style) {
+    state.cap = { ...o.cap };
+    $("cap-on").checked = !!state.cap.on;
+    if (state.cap.on) {
+      await captionSetup();
+      if (!state.capSetup.fonts[state.cap.font]) delete state.cap.font; // a font that isn't there any more
+      $("cap-tools").hidden = false;
+      showCapTools();
+    } else $("cap-tools").hidden = true;
+  }
+  if (o.voice && !state.voice) { $("voice").checked = true; $("voice").onchange(); }
+  showLookTools();
+}
+function rememberedSettings() {
+  try { return JSON.parse(store.get("tc-settings") || "null"); } catch (e) { return null; }
+}
+// put a saved edit back over the app's own cut (only lines that are still there)
+function restoreEdit(e) {
+  for (const [id, v] of Object.entries(e.sel || {})) {
+    const line = state.data.lines[id];
+    if (!line || !state.sel[id] || !v) continue;
+    state.sel[id] = { kept: !!v.kept, take: v.take >= 0 && v.take < line.takes.length ? v.take : state.sel[id].take,
+      ...(v.gone ? { gone: true } : {}) };
+  }
+  state.edits = { removed: (e.edits && e.edits.removed) || [], splits: (e.edits && e.edits.splits) || [] };
+  state.looks = e.looks || {};
+  state.fixes = e.fixes || {};
+  state.mixSeed = e.mixSeed || 0;
+  state.pendingHead = e.head || 0;   // put back once the new clips are worked out
+  if (e.gap) { $("gap").value = Math.round(e.gap * 1000); showGap(); }
+}
+function startOver() {
+  dialog("Start over?", "Every cut, take, trim, zoom and word fix for this video goes back to how the app first cut it. " +
+    "Your caption and voice settings stay. You can press Undo afterwards.", [
+    ["Cancel", closeDialog],
+    ["Start over", () => {
+      closeDialog();
+      stopPlaying();
+      remember([]);
+      state.sel = JSON.parse(JSON.stringify(state.defaults));
+      state.edits = { removed: [], splits: [] };
+      state.looks = {};
+      state.fixes = {};
+      state.picked = new Set(); state.anchor = null;
+      $("shuffle").hidden = true;
+      toast("Back to the app's own cut.");
+      changed();
+    }, true],
+  ]);
+}
+$("start-over").onclick = startOver;
+window.addEventListener("beforeunload", () => { if (saveTimer) saveNow(); });
 
 // ---------- after any change ----------
 let planTimer = null;
@@ -1158,9 +1294,12 @@ function changed() {
   render();
   clearTimeout(planTimer);
   planTimer = setTimeout(updateSummary, 120);
+  saveSoon();
 }
 async function updateSummary() {
   const plan = await refreshPlan();
+  const restored = state.pendingHead != null;
+  if (restored) { state.head = state.pendingHead; state.pendingHead = null; }
   const lines = state.data.lines.filter((l) => !state.sel[l.id].gone);
   const kept = lines.filter((l) => state.sel[l.id].kept).length;
   const check = lines.filter((l) => l.unsure.length && isDefault(l.id)).length;
@@ -1174,6 +1313,7 @@ async function updateSummary() {
   if (state.cap.on) await refreshCaptions();
   renderTimeline();
   render();
+  if (restored) { drawHead(true); showFrame(); }
 }
 
 // ---------- called from Python ----------
@@ -1181,6 +1321,7 @@ window.TC = {
   fileChosen(path) {
     if (!path || !$("working").hidden) return; // still busy with the last one
     stopPlaying();
+    flushSave();
     state.data = null;
     $("filename").textContent = path.split(/[\\/]/).pop();
     $("work-msg").textContent = "Opening the video…";
@@ -1207,6 +1348,10 @@ window.TC = {
       state.sel[l.id] = { kept: true, take: l.chosen };
       state.defaults[l.id] = { kept: true, take: l.chosen };
     }
+    const back = data.saved_edit;
+    $("gap").value = USUAL_MS; showGap();
+    if (back) restoreEdit(back);
+    if (state.mixSeed || Object.values(state.looks).some((c) => c.look && c.look !== "none")) $("shuffle").hidden = false;
     const stamp = `?t=${Date.now()}`;
     for (const id of ["audio", "audio2"]) $(id).src = "audio.wav" + stamp;
     if (state.preview === "making") {
@@ -1228,7 +1373,18 @@ window.TC = {
     if (!data.lines.length) {
       dialog("No speech found", "The app couldn't hear anyone speaking in this video.", [["OK", closeDialog, true]]);
     }
+    state.restoring = true;   // don't save while putting things back
     changed();
+    applySettings(back || rememberedSettings()).finally(() => {
+      state.restoring = false;
+      if (back) {
+        const when = new Date((back.saved_at || 0) * 1000);
+        const day = when.toDateString() === new Date().toDateString() ? "" : ` on ${when.toLocaleDateString([], { day: "numeric", month: "short" })}`;
+        toast(`Welcome back: your edit from ${when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${day} is back.`,
+          ["Start over", startOver]);
+      }
+      if (state.pendingHead == null) drawHead(true);
+    });
   },
   error(msg) {
     if (!state.data) show("start");
@@ -1279,6 +1435,7 @@ function showGap() {
 showGap();
 $("gap").oninput = () => {
   showGap();
+  saveSoon();
   stopPlaying();
   clearTimeout(planTimer);
   planTimer = setTimeout(updateSummary, 120);
@@ -1377,12 +1534,13 @@ function offerUpdate(info) {
 function startUpdate() {
   const go = async () => {
     stopPlaying();
+    await flushSave();
     dialog("Getting the update…", "", [["Cancel", () => api().cancel_update()]], 0);
     if (!(await api().update_now())) dialog("Please wait", "Take Cutter is busy right now. Try again when it has finished.", [["Close", closeDialog, true]]);
   };
   if (state.data) {
     dialog("Update now?", "Take Cutter will close, update, and open again by itself in about a minute.\n\n" +
-      "The video you're editing isn't kept, so export it first if you need it.",
+      "Your edit is saved: open the same video again afterwards and it's all there.",
       [["Not now", closeDialog], ["Update now", go, true]]);
   } else go();
 }
@@ -1419,6 +1577,7 @@ Object.assign(window.TC, {
   },
 });
 async function showVersion() {
+  loadPrefs();
   const { version } = await api().about();
   $("version").textContent = `Take Cutter ${version}`;
 }
