@@ -695,9 +695,10 @@ $("track").addEventListener("click", (e) => {
 let toastTimer = null;
 let toastAction = null;
 function toast(text, action = null) {
-  // action: [button label, what it does]; without one the button is Undo
-  toastAction = action;
-  $("toast-undo").textContent = action ? action[0] : "↶ Undo";
+  // action: [button label, what it does]; without one the button is Undo; "none": just the message
+  toastAction = action === "none" ? null : action;
+  $("toast-undo").hidden = action === "none";
+  $("toast-undo").textContent = toastAction ? toastAction[0] : "↶ Undo";
   $("toast-text").textContent = text;
   $("toast").hidden = false;
   placeToast();
@@ -793,7 +794,23 @@ function syncMenuZoom() {
   $("ctx-depth").min = $("look-zoom").min;
   $("ctx-depth").value = $("look-zoom").value;
   $("ctx-depth-val").textContent = `${$("ctx-depth").value}%`;
+  // the point the zoom moves toward
+  const ts = lookTargets(), aimed = ts.filter((p) => (state.looks[p.key] || {}).face);
+  const how = ts.length === 1 ? ts[0].face.how : aimed.length === ts.length ? "you" : aimed.length ? "mixed" : "auto";
+  $("ctx-aim-note").textContent = {
+    you: "Zooms toward the spot you chose.", found: "Zooms toward your face (found by the app).",
+    guess: "No face found here, so it zooms toward the middle.", auto: "Zooms toward your face (found by the app).",
+    mixed: "Some of these clips zoom toward a spot you chose.",
+  }[how];
+  $("ctx-aim-auto").hidden = !aimed.length;
 }
+$("ctx-aim").onclick = () => {
+  closeMenu();
+  setAiming(true);
+  toast(state.picked.size === 1 ? "Click the spot in the picture the zoom should move toward."
+    : `Click the spot in the picture the zooms on these ${state.picked.size} clips should move toward.`, "none");
+};
+$("ctx-aim-auto").onclick = () => setLooks((old) => ({ ...old, face: undefined }), "Back to aiming at your face automatically.");
 $("ctx-look").onchange = () => {
   $("look-pick").value = $("ctx-look").value;
   $("look-pick").onchange();
@@ -1232,6 +1249,7 @@ $("looks-reset").onclick = () => {
 // aim: click your face in the picture
 function setAiming(on) {
   state.aiming = on;
+  if (!on && $("toast-undo").hidden) $("toast").hidden = true;   // the "click the spot" message
   if (on) stopPlaying();
   $("screenbox").classList.toggle("aiming", on);
   $("aim-tip").hidden = !on;

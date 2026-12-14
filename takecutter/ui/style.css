@@ -162,6 +162,9 @@ button.playing { background: var(--accent); color: var(--accent-ink); border-col
 .ctx-depth { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .ctx-depth input { flex: 1; min-width: 0; }
 .ctx-depth b { width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
+.ctx-aim { font-size: 13px; color: var(--soft); }
+.ctx-aim-btns { display: flex; gap: 6px; }
+.ctx .ctx-aim-btns button { border: 1px solid var(--line); padding: 5px 10px; }
 .ctx-note { font-size: 12px; color: var(--muted); line-height: 1.35; }
 .ctx hr { border: none; border-top: 1px solid var(--line); margin: 4px 0; }
 .toast { position: fixed; z-index: 15; left: 50%; bottom: 240px; transform: translateX(-50%);

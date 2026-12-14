@@ -57,7 +57,7 @@
           <div id="tall" class="tall" hidden><div class="tall-l"></div><div class="tall-r"></div></div>
           <div id="caption" class="caption" hidden></div>
           <div id="face-dot" class="face-dot" hidden></div>
-          <div id="aim-tip" class="aim-tip" hidden>Click your face</div>
+          <div id="aim-tip" class="aim-tip" hidden>Click where the zoom should aim</div>
           <button id="grow" class="grow" title="Make the video bigger or smaller (or drag the line beside it)">⤢ Bigger video</button>
         </div>
         <audio id="audio" preload="auto"></audio>
@@ -191,6 +191,11 @@
     <select id="ctx-look" title="How this clip is framed, or how the camera moves"></select>
     <label class="ctx-depth"><span id="ctx-depth-label">Depth</span>
       <input id="ctx-depth" type="range" min="100" max="200" step="1" value="100"><b id="ctx-depth-val">100%</b></label>
+    <div class="ctx-aim"><span id="ctx-aim-note">Zooms toward your face.</span></div>
+    <div class="ctx-aim-btns">
+      <button id="ctx-aim" class="small" title="Then click the spot in the picture the zoom should move toward">🎯 Choose where it zooms</button>
+      <button id="ctx-aim-auto" class="small" hidden title="Go back to aiming at your face automatically">Automatic</button>
+    </div>
     <div class="ctx-note">Changes show in the picture straight away. Press ▶ Play this clip to watch the move.</div>
   </div>
 </div>

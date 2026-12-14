@@ -840,8 +840,33 @@ def test_right_click_zoom_menu(browser, tmp_path):
     pg.locator("#ctx-look").select_option("drift_l")
     pg.wait_for_function("state.plan.pieces[1].look.name === 'drift_l'")
     expect(pg.locator("#ctx-depth-val")).to_have_text("115%")
+    # choose the point the zoom moves toward: from the menu, then a click in the picture
+    expect(pg.locator("#ctx-aim-note")).to_have_text("No face found here, so it zooms toward the middle.")
+    expect(pg.locator("#ctx-aim-auto")).to_be_hidden()
+    pg.locator("#ctx-aim").click()
+    expect(menu).to_be_hidden()
+    expect(pg.locator("#aim-tip")).to_be_visible()
+    snap(pg, "5g-choose-zoom-point")
+    expect(pg.locator("#toast-undo")).to_be_hidden()      # an instruction, nothing to undo
+    sb = pg.locator("#screenbox").bounding_box()
+    pg.mouse.click(sb["x"] + sb["width"] * 0.3, sb["y"] + sb["height"] * 0.6)
+    pg.wait_for_function("state.plan.pieces[1].face.how === 'you'")
+    f = look()["face"]
+    assert abs(f[0] - 0.3) < 0.01 and abs(f[1] - 0.6) < 0.01, f
+    assert look()["look"] == "drift_l"                   # the move itself is kept
+    assert abs(pg.evaluate("state.plan.pieces[1].look.ay") - 0.6) < 0.01   # a left drift keeps that height
+    assert pg.evaluate("state.plan.pieces[2].face.how") != "you"           # other clips untouched
+    clips.nth(1).click(button="right")
+    expect(pg.locator("#ctx-aim-note")).to_have_text("Zooms toward the spot you chose.")
+    expect(pg.locator("#ctx-aim-auto")).to_be_visible()
+    pg.locator("#ctx-aim-auto").click()
+    pg.wait_for_function("state.plan.pieces[1].face.how !== 'you'")
     pg.keyboard.press("Escape")
     expect(menu).to_be_hidden()
+    pg.keyboard.press("Control+z")                       # the aim came back with one Undo...
+    pg.wait_for_function("state.plan.pieces[1].face.how === 'you'")
+    pg.keyboard.press("Control+z")                       # ...and went with the next
+    pg.wait_for_function("state.plan.pieces[1].face.how !== 'you'")
     # closing the menu gives the keyboard back: Ctrl+Z undoes, step by step, to how it was filmed
     for _ in range(4):
         pg.keyboard.press("Control+z")
