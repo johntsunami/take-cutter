@@ -11,17 +11,29 @@ const state = {
 };
 // How far zoomed in, t seconds into a clip. The same sums as looks.zoom_at() in Python, which the
 // export uses, so the preview shows exactly what you'll get.
+function lookProgress(look, t) {   // looks._progress()
+  if (look.ramp <= 0) return 1;
+  let u = Math.min(1, Math.max(0, (t - (look.delay || 0)) / look.ramp));
+  if (look.back) u = 1 - Math.abs(2 * u - 1);
+  return look.ease === "inout" ? u * u * (3 - 2 * u) : look.ease === "out" ? 1 - (1 - u) ** 2 : u;
+}
 function zoomAt(look, t) {
   if (!look || look.z0 === look.z1 || look.ramp <= 0) return look ? look.z1 : 1;
-  const u = Math.min(1, Math.max(0, t / look.ramp));
-  const e = look.ease === "inout" ? u * u * (3 - 2 * u) : look.ease === "out" ? 1 - (1 - u) ** 2 : u;
-  return look.z0 + (look.z1 - look.z0) * e;
+  return look.z0 + (look.z1 - look.z0) * lookProgress(look, t);
+}
+function anchorAt(look, t) {   // looks.anchor_at(): the point that stays put (it slides for a drift)
+  const ax1 = look.ax1 ?? look.ax, ay1 = look.ay1 ?? look.ay;
+  if (ax1 === look.ax && ay1 === look.ay) return [look.ax, look.ay];
+  const e = lookProgress(look, t);
+  return [look.ax + (ax1 - look.ax) * e, look.ay + (ay1 - look.ay) * e];
 }
 function frame(m, seg, t) {
   const look = seg && seg.look;
   if (!look || (look.z0 === 1 && look.z1 === 1)) { m.style.transform = ""; return; }
-  m.style.transformOrigin = `${look.ax * 100}% ${look.ay * 100}%`;
-  m.style.transform = `scale(${zoomAt(look, t - (seg.from ?? seg.start)).toFixed(5)})`;
+  const into = t - (seg.from ?? seg.start);
+  const [ax, ay] = anchorAt(look, into);
+  m.style.transformOrigin = `${ax * 100}% ${ay * 100}%`;
+  m.style.transform = `scale(${zoomAt(look, into).toFixed(5)})`;
 }
 
 // ---------- your preferences ----------
@@ -752,10 +764,45 @@ function openMenu(i, x, y) {
   const m = $("ctx");
   $("ctx-undo").disabled = !state.undo.length;
   m.hidden = false;
-  m.style.left = `${Math.min(x, innerWidth - m.offsetWidth - 8)}px`;
-  m.style.top = `${Math.min(y, innerHeight - m.offsetHeight - 8)}px`;
+  if ($("look-pick").options.length < 2) fillLookPicker();
+  showLookTools();
+  m.style.left = `${Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8))}px`;
+  m.style.top = `${Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 8))}px`;
 }
-const closeMenu = () => { $("ctx").hidden = true; };
+const closeMenu = () => {
+  // let go of the keyboard too, so the space bar, Ctrl+Z etc. work again straight away
+  if ($("ctx").contains(document.activeElement)) document.activeElement.blur();
+  $("ctx").hidden = true;
+};
+// The menu's Zoom section works the same as the zoom tools beside the video (which show the clips
+// the menu was opened on): the same list of looks, and the same depth slider.
+function syncMenuZoom() {
+  if ($("ctx").hidden) return;
+  const from = $("look-pick"), to = $("ctx-look");
+  if (to.options.length !== from.options.length) {
+    to.innerHTML = "";
+    for (const o of from.options) { const c = el("option", "", o.textContent); c.value = o.value; to.appendChild(c); }
+  }
+  [...from.options].forEach((o, k) => { to.options[k].hidden = o.hidden; to.options[k].disabled = o.disabled; });
+  to.value = from.value;
+  const n = state.picked.size;
+  $("ctx-zoom-for").textContent = state.matched ? (n === 1 ? "Zoom for this clip (matched zooms on)" : `Zoom for these ${n} clips (matched)`)
+    : n === 1 ? "Zoom for this clip" : `Zoom for these ${n} clips`;
+  $("ctx-depth-label").textContent = state.matched ? "All close-ups" : "Depth";
+  $("ctx-undo").disabled = !state.undo.length;
+  $("ctx-depth").min = $("look-zoom").min;
+  $("ctx-depth").value = $("look-zoom").value;
+  $("ctx-depth-val").textContent = `${$("ctx-depth").value}%`;
+}
+$("ctx-look").onchange = () => {
+  $("look-pick").value = $("ctx-look").value;
+  $("look-pick").onchange();
+};
+$("ctx-depth").oninput = () => { $("ctx-depth-val").textContent = `${$("ctx-depth").value}%`; };
+$("ctx-depth").onchange = () => {
+  $("look-zoom").value = $("ctx-depth").value;
+  $("look-zoom").onchange();
+};
 $("ctx").onclick = (e) => {
   const act = e.target.dataset && e.target.dataset.act;
   if (!act) return;
@@ -875,7 +922,11 @@ function drawTall() {
   const cw = Math.floor(Math.floor((H - (H % 2)) * 9 / 16) / 2) * 2;
   let fx = p && p.face ? p.face.x : 0.5;
   const look = p && p.look;
-  if (look && !(look.z0 === 1 && look.z1 === 1)) fx = (fx - look.ax * (1 - 1 / look.z1)) * look.z1;
+  if (look && !(look.z0 === 1 && look.z1 === 1)) {   // export.face_on_screen()
+    const drift = (look.ax1 ?? look.ax) !== look.ax;
+    const z = drift ? look.depth : look.z1, ax = (look.ax + (look.ax1 ?? look.ax)) / 2;
+    fx = (fx - ax * (1 - 1 / z)) * z;
+  }
   const x = Math.min(Math.max(fx * W - cw / 2, 0), W - cw);
   box.querySelector(".tall-l").style.width = `${(x / W) * 100}%`;
   box.querySelector(".tall-r").style.width = `${((W - cw - x) / W) * 100}%`;
@@ -1050,9 +1101,9 @@ function showLookTools() {
     : picked.length ? `The ${picked.length} chosen clips:` : "All clips (choose clips on the timeline to change just those):";
   const shown = picked.length ? ps[picked[0]] : ps[0];
   const choice = shown ? state.looks[shown.key] || {} : {};
-  const same = lookTargets().every((p) => (state.looks[p.key] || {}).look === choice.look && (state.looks[p.key] || {}).zoom === choice.zoom);
+  const same = lookTargets().every((p) => ((state.looks[p.key] || {}).look || "none") === (choice.look || "none"));
   for (const o of $("look-pick").options) if (o.value) o.hidden = state.matched ? !["none", "match"].includes(o.value) : o.value === "match" || o.value === "custom";
-  $("zoom-label").textContent = state.matched ? "Close-ups" : "Zoom";
+  $("zoom-label").textContent = state.matched ? "Close-ups" : "Zoom depth";
   if (state.matched) {
     const kind = (c) => (!c || !c.look || c.look === "none" ? "none" : isMatched(c) ? "match" : "other");
     const kinds = new Set(lookTargets().map((p) => kind(state.looks[p.key])));
@@ -1061,11 +1112,12 @@ function showLookTools() {
     $("look-zoom").value = Math.round(state.matchZoom * 100);
   } else {
     $("look-pick").value = same ? (choice.look || "none") : "";
-    const z = shown && shown.look ? shown.look.z1 : 1;
+    const z = shown && shown.look ? (shown.look.depth ?? Math.max(shown.look.z0, shown.look.z1)) : 1;
     $("look-zoom").min = 100;
     $("look-zoom").value = Math.round((choice.look === "custom" ? choice.zoom : z) * 100);
   }
   $("look-zoom-val").textContent = `${$("look-zoom").value}%`;
+  syncMenuZoom();
   // the face point of one chosen clip
   const one = picked.length === 1 ? ps[picked[0]] : null;
   $("aim-auto").hidden = !(one && state.looks[one.key] && state.looks[one.key].face) &&
@@ -1126,7 +1178,7 @@ $("look-pick").onchange = () => {
   const name = $("look-pick").value;
   if (!name) return;
   if (name === "match") return setLooks((old) => ({ ...old, ...matchedLook() }));
-  setLooks((old) => ({ ...old, look: name, zoom: undefined }));
+  setLooks((old) => ({ ...old, look: name, zoom: undefined, depth: undefined }));
 };
 $("look-zoom").oninput = () => { $("look-zoom-val").textContent = `${$("look-zoom").value}%`; };
 $("look-zoom").onchange = () => {
@@ -1141,7 +1193,10 @@ $("look-zoom").onchange = () => {
     for (const i of pickedList()) { const p = state.plan.pieces[i]; state.looks[p.key] = { ...(state.looks[p.key] || {}), ...matchedLook() }; }
     return changed();
   }
-  setLooks((old) => (z === 1 ? { ...old, look: "none", zoom: undefined } : { ...old, look: "custom", zoom: z }));
+  // a still zoom (or none yet): your own zoom; a camera move: how deep it goes
+  setLooks((old) => (z <= 1 ? { ...old, look: "none", zoom: undefined, depth: undefined }
+    : !old.look || old.look === "none" || old.look === "custom" ? { ...old, look: "custom", zoom: z, depth: undefined }
+    : { ...old, depth: z, zoom: undefined }));
 };
 async function mixLooks() {
   const ps = state.plan.pieces;
@@ -1153,7 +1208,7 @@ async function mixLooks() {
     const old = state.looks[p.key] || {};
     if (names[i] === "none" && !old.face) delete state.looks[p.key];
     else if (names[i] !== "none" && state.matched) state.looks[p.key] = { ...old, ...matchedLook() };
-    else state.looks[p.key] = { ...old, look: names[i], zoom: undefined };
+    else state.looks[p.key] = { ...old, look: names[i], zoom: undefined, depth: undefined };
   });
   $("shuffle").hidden = false;
   const blind = ps.filter((p) => p.face.how === "guess").length;
@@ -1573,6 +1628,7 @@ $("undo").onclick = undoDelete;
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { const open = !$("ctx").hidden; closeMenu(); if (!open && state.picked.size && !$("review").hidden) clearPicked(); }
   if ($("review").hidden || !$("overlay").hidden) return;
+  if ($("ctx").contains(e.target)) return;   // using the menu's zoom list or slider: keys are theirs
   const typing = e.target.tagName === "TEXTAREA" ||
     (e.target.tagName === "INPUT" && !["range", "radio", "checkbox", "color", "button"].includes(e.target.type));
   if (typing) return;

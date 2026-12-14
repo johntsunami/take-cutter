@@ -156,6 +156,13 @@ button.playing { background: var(--accent); color: var(--accent-ink); border-col
        box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 6px; display: flex; flex-direction: column; min-width: 190px; }
 .ctx button { border: none; text-align: left; padding: 8px 12px; border-radius: 6px; background: none; }
 .ctx button:hover:not(:disabled) { background: var(--bg); }
+.ctx-zoom { padding: 4px 12px 8px; display: grid; gap: 6px; width: 260px; }
+.ctx-head { font-weight: 600; font-size: 13px; }
+.ctx-zoom select { width: 100%; }
+.ctx-depth { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.ctx-depth input { flex: 1; min-width: 0; }
+.ctx-depth b { width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
+.ctx-note { font-size: 12px; color: var(--muted); line-height: 1.35; }
 .ctx hr { border: none; border-top: 1px solid var(--line); margin: 4px 0; }
 .toast { position: fixed; z-index: 15; left: 50%; bottom: 240px; transform: translateX(-50%);
          background: #2b2a27; color: #fff; border-radius: 12px; padding: 10px 10px 10px 18px;
@@ -244,3 +251,9 @@ button.link { background: none; border: none; padding: 0; color: inherit; text-d
 .zoom-tools .zoom-btn + .zoom-btn { border-left: 1px solid var(--line); }
 .tl-bar #tl-hint { min-width: 0; flex: 1 1 200px; }
 .tl-bar > button, .tl-bar .tl-time { flex: none; }
+/* the timeline's buttons go onto a second row rather than off the edge of a narrow window */
+.tl-bar { flex-wrap: wrap; row-gap: 6px; }
+.clip-tools { flex-wrap: wrap; row-gap: 6px; }
+#clip-name { white-space: nowrap; }
+.tl-right { margin-left: auto; display: flex; align-items: center; gap: 10px; flex: none; }
+.clip-tools button, .tl-bar .zoom-tools, #undo, #tl-size { white-space: nowrap; }

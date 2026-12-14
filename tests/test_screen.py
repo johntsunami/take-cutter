@@ -457,7 +457,8 @@ def test_walk_through_the_screen(page):
     assert page.evaluate("state.plan.pieces[1].look.z1") == 1.18
     page.locator("#look-zoom").evaluate("e => { e.value = 130; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }")
     page.wait_for_function("state.plan.pieces[1].look.z1 === 1.3")
-    expect(clips.nth(1).locator(".clip-look")).to_have_text("🔍 Zoom 130%")
+    # the slider sets how deep the chosen look goes (it stays a close-up)
+    expect(clips.nth(1).locator(".clip-look")).to_have_text("🔍 Close-up 130%")
     page.locator("#look-zoom").evaluate("e => { e.value = 200; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }")
     page.wait_for_function("state.plan.pieces[1].look.z1 === 2")
     # keep zooms matched: every zoomed clip gets the one close-up, and one slider moves them all
@@ -482,7 +483,7 @@ def test_walk_through_the_screen(page):
     page.locator("#look-pick").select_option("match")
     page.wait_for_function("state.plan.pieces[1].look.z1 === 1.4")
     page.locator("#matched").uncheck()
-    expect(page.locator("#zoom-label")).to_have_text("Zoom")
+    expect(page.locator("#zoom-label")).to_have_text("Zoom depth")
     # aim: click a spot in the picture
     expect(page.locator("#face-dot")).to_be_visible()
     page.locator("#aim").click()
@@ -778,4 +779,78 @@ def test_saved_work_and_remembered_settings(browser, page, tmp_path):
     assert pg.evaluate("state.tlExtra") == 80          # the taller timeline survived "closing the app" too
     expect(pg.locator("#lines > li").nth(1)).not_to_have_class(re.compile("removed"))
     assert "Welcome back" not in (pg.locator("#toast-text").text_content() or "")
+    pg.close()
+
+
+def test_right_click_zoom_menu(browser, tmp_path):
+    """Right-click a clip: choose any camera move and its depth there, and see it in the picture."""
+    expect = playwright.expect
+    video = tmp_path / "Zoom talk.mp4"
+    build(video)
+    pg = browser.new_page(viewport={"width": 1280, "height": 860})
+    pg.goto(app.serve_for_test())
+    pg.evaluate("p => TC.fileChosen(p)", str(video))
+    expect(pg.locator("#review")).to_be_visible(timeout=180_000)
+    pg.wait_for_function("state.plan.pieces.length > 2 && !state.restoring")
+    clips = pg.locator("#lane .clip")
+    key = pg.evaluate("state.plan.pieces[1].key")
+    look = lambda: pg.evaluate(f"state.looks['{key}'] || {{}}")  # noqa: E731
+
+    clips.nth(1).click(button="right")
+    menu = pg.locator("#ctx")
+    expect(menu).to_be_visible()
+    expect(pg.locator("#ctx-zoom-for")).to_have_text("Zoom for this clip")
+    # every camera move is in the list
+    names = pg.evaluate("[...$('ctx-look').options].filter(o => !o.hidden).map(o => o.value)")
+    for n in ("none", "slight", "close", "side_l", "side_r", "push", "pull", "punch", "popout", "jump",
+              "breathe", "drift_r", "drift_l", "drift_u", "drift_d"):
+        assert n in names, (n, names)
+    # the whole menu fits in the window
+    box = menu.bounding_box()
+    assert box["y"] >= 0 and box["y"] + box["height"] <= 860 and box["x"] + box["width"] <= 1280
+
+    pg.locator("#ctx-look").select_option("push")
+    pg.wait_for_function(f"state.plan.pieces[1].look.name === 'push'")
+    expect(menu).to_be_visible()                       # stays open, so you can set the depth next
+    expect(pg.locator("#ctx-depth-val")).to_have_text("110%")
+    pg.locator("#ctx-depth").evaluate("e => { e.value = 140; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }")
+    pg.wait_for_function("state.plan.pieces[1].look.depth === 1.4")
+    assert look()["look"] == "push" and look()["depth"] == 1.4
+    expect(pg.locator("#look-zoom-val")).to_have_text("140%")   # the tools beside the video agree
+    expect(pg.locator("#ctx-undo")).to_be_enabled()            # and the menu's own Undo can undo it
+    # the timeline's buttons all fit in the window (none cut off at the right edge)
+    for sel in ("#tl-size", "#undo", "#zoom-in", "#clip-clear"):
+        b = pg.locator(sel).bounding_box()
+        assert b["x"] + b["width"] <= 1280 - 20, sel
+    assert pg.locator("#clip-name").bounding_box()["height"] < 30      # "Clip 2 · 3.0 s" on one line
+    # the picture: at the end of the clip it's zoomed to 140%
+    pg.evaluate("seekTo(offsets()[1] + state.plan.pieces[1].end - state.plan.pieces[1].start - 0.02)")
+    pg.wait_for_timeout(300)
+    scale = pg.evaluate("(() => { const m = players().find((x) => x.classList.contains('active')) || players()[0];"
+                        " return parseFloat(m.style.transform.replace('scale(', '')) || 0; })()")
+    snap(pg, "5f-right-click-zoom")
+    assert abs(scale - 1.4) < 0.02, scale
+    # keys typed in the list don't split or delete clips
+    pg.locator("#ctx-look").focus()
+    pg.keyboard.press("s")          # the list's own "type to choose": next look starting with S
+    pg.keyboard.press("Delete")
+    pg.wait_for_function("state.plan.pieces[1].look.name === 'pull'")
+    assert clips.count() == pg.evaluate("state.plan.pieces.length") and pg.evaluate("state.plan.pieces.length") >= 3
+    # a drift, then Undo twice goes back to how it was filmed
+    pg.locator("#ctx-look").select_option("drift_l")
+    pg.wait_for_function("state.plan.pieces[1].look.name === 'drift_l'")
+    expect(pg.locator("#ctx-depth-val")).to_have_text("115%")
+    pg.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
+    # closing the menu gives the keyboard back: Ctrl+Z undoes, step by step, to how it was filmed
+    for _ in range(4):
+        pg.keyboard.press("Control+z")
+    pg.wait_for_function("state.plan.pieces[1].look.name === 'none'")
+
+    # with matched zooms on, the menu offers the two framings and the shared close-up depth
+    pg.locator("#matched").check()
+    clips.nth(2).click(button="right")
+    names = pg.evaluate("[...$('ctx-look').options].filter(o => !o.hidden).map(o => o.value)")
+    assert sorted(names) == ["match", "none"], names
+    expect(pg.locator("#ctx-depth-label")).to_have_text("All close-ups")
     pg.close()

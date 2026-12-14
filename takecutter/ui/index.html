@@ -158,12 +158,13 @@
           <button id="clip-delete" class="danger">Delete</button>
           <button id="clip-clear" class="small">Choose none</button>
         </span>
-        <span class="spacer"></span>
+        <span class="tl-right">
         <span class="zoom-tools" title="Zoom the timeline in to trim precisely (or hold Ctrl and turn the mouse wheel)">
           <button id="zoom-out" class="zoom-btn" title="Zoom out">−</button><button id="zoom-fit" class="zoom-btn" title="Show the whole video">Fit</button><button id="zoom-in" class="zoom-btn" title="Zoom in">+</button>
         </span>
         <button id="undo" disabled>↶ Undo</button>
         <button id="tl-size" title="Make the timeline smaller, to see more above it">▾ Smaller</button>
+        </span>
       </div>
       <div id="track" class="track">
         <div id="ruler" class="ruler" title="Click or drag here to move the red line"></div>
@@ -184,6 +185,14 @@
   <button data-act="delete" id="ctx-delete" class="danger">✕ Delete this clip</button>
   <button data-act="split" id="ctx-split">✂ Split here</button>
   <button data-act="undo" id="ctx-undo">↶ Undo</button>
+  <hr>
+  <div class="ctx-zoom">
+    <div class="ctx-head" id="ctx-zoom-for">Zoom for this clip</div>
+    <select id="ctx-look" title="How this clip is framed, or how the camera moves"></select>
+    <label class="ctx-depth"><span id="ctx-depth-label">Depth</span>
+      <input id="ctx-depth" type="range" min="100" max="200" step="1" value="100"><b id="ctx-depth-val">100%</b></label>
+    <div class="ctx-note">Changes show in the picture straight away. Press ▶ Play this clip to watch the move.</div>
+  </div>
 </div>
 
 <!-- "clip deleted" message with an undo button -->

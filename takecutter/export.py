@@ -62,8 +62,9 @@ def face_on_screen(p: dict) -> float:
     look, fx = p.get("look"), (p.get("face") or {}).get("x", 0.5)
     if not look or looks.is_plain(look):
         return fx
-    z = look["z1"]
-    return (fx - look["ax"] * (1 - 1 / z)) * z
+    z = look["depth"] if look.get("ax1", look["ax"]) != look["ax"] else look["z1"]
+    ax = (look["ax"] + look.get("ax1", look["ax"])) / 2     # a drift: aim at the middle of it
+    return (fx - ax * (1 - 1 / z)) * z
 
 
 def filter_graph(pieces: list[dict], info: dict, audio_tail: str | None = None, video_tail: str | None = None,
